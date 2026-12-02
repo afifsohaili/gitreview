@@ -1,0 +1,218 @@
+.TH GITREVIEW 1 "2026-12-02" "gitreview 0.1.0" "User Commands"
+.SH NAME
+gitreview \- terminal reviewer for a branch diff
+.SH SYNOPSIS
+.B gitreview
+[\fIbase\fR] [\fIoptions\fR]
+.br
+.B gitreview pr
+\fInumber\fR|\fIurl\fR|\fIbranch\fR [\fIoptions\fR]
+.br
+.B gitreview mr
+\fInumber\fR|\fIurl\fR|\fIbranch\fR [\fIoptions\fR]
+.SH DESCRIPTION
+.B gitreview
+reads a git diff once, shows a tree of the paths the branch touched, opens one
+file at a time, queues line comments with a severity and a category, and sends
+them to an opencode session without leaving the keyboard.
+It reads the diff and never stages, commits or pushes.
+.PP
+The working tree is diffed against \fIbase\fR. The default base is
+\fIorigin/HEAD\fR, else \fIHEAD\fR.
+.SH OPTIONS
+.TP
+.B pr \fInumber\fR|\fIurl\fR|\fIbranch\fR
+Review a GitHub pull request instead of a local diff.
+.TP
+.B mr \fInumber\fR|\fIurl\fR|\fIbranch\fR
+Review a GitLab merge request instead of a local diff.
+.TP
+.B --approve
+Submit the review as an approval. Pull request mode only.
+.TP
+.B --request-changes
+Submit the review requesting changes. Pull request mode only.
+.TP
+.B --base \fIref\fR
+Diff against \fIref\fR. The same as the positional \fIbase\fR.
+.TP
+.B -b \fIref\fR
+Short form of --base.
+.TP
+.B --context \fIn\fR
+Show \fIn\fR lines of context around each change. Default 12.
+.TP
+.B -U \fIn\fR
+Short form of --context.
+.TP
+.B --exclude \fIpathspec\fR
+Leave a path out of the diff. Repeatable. Replaces the config exclude list.
+.TP
+.B --no-untracked
+Ignore files git does not track yet.
+.TP
+.B --untracked
+Include files git does not track yet. The default.
+.TP
+.B --staged
+Review the index instead of the working tree. Untracked files are skipped.
+.TP
+.B --merge-base
+Diff from the merge base with the base ref.
+.TP
+.B --since \fIdate\fR
+Diff from the last commit before \fIdate\fR.
+.TP
+.B --json
+Print the diff summary as JSON and exit. Cannot combine with --stat.
+.TP
+.B --stat
+Print one +n -n line per file plus a total, then exit.
+.TP
+.B --no-color
+Keep ANSI colour out of the interface.
+.TP
+.B --theme \fIdark\fR|\fIlight\fR
+Pick the interface theme. Default dark.
+.TP
+.B --config \fIpath\fR
+Read settings from \fIpath\fR instead of ~/.config/gitreview/config.json.
+.TP
+.B --version
+Print the version and exit.
+.TP
+.B -h, --help
+Print the help and exit.
+.SH KEYS
+.TP
+.B j, k, down, up
+One row down or up.
+.TP
+.B J, K, ctrl+j, ctrl+k, ]f, [f
+Next or previous file.
+.TP
+.B ctrl+d, ctrl+u, pagedown, pageup
+Half page or full page down and up.
+.TP
+.B gg, G
+First or last row.
+.TP
+.B h, l, 0
+Scroll the code left, right, or back to column one.
+.TP
+.B c, enter
+Comment on the line under the cursor, or on the selected range.
+.TP
+.B dd
+Delete the comment under the cursor.
+.TP
+.B a, A
+Cycle the comment severity or category.
+.TP
+.B V
+Select a line range.
+.TP
+.B s, S
+Send every queued comment, or only the one under the cursor.
+.TP
+.B o
+Pick the opencode session.
+.TP
+.B r, v
+Mark a file reviewed, or hide reviewed files.
+.TP
+.B R, w
+Re-read the diff, or watch the repository.
+.TP
+.B f
+Hide noise.
+.TP
+.B /, F, n, N
+Filter paths, search inside the diff, and step matches.
+.TP
+.B t
+Open the review budget.
+.TP
+.B H
+Toggle syntax highlighting.
+.TP
+.B x, ctrl+x
+Tick a checklist item, or open the review checklist.
+.TP
+.B E, ctrl+g
+Export the review, or submit it to GitHub.
+.TP
+.B y, Y
+Yank path:line, or the file path.
+.TP
+.B Z, ]h, [h
+Focus one hunk, or step hunks.
+.TP
+.B m, ', ctrl+o, ctrl+i
+Set a mark, jump to a mark, jump back or forward.
+.TP
+.B ?, :
+Show every key, or run a command.
+.TP
+.B q, ctrl+c
+Save and quit.
+.SH FILES
+.TP
+.I ~/.config/gitreview/config.json
+Default settings file. A missing file is fine.
+.TP
+.I ~/.local/state/gitreview/
+Per-repository review state, one JSON file per repository.
+.TP
+.I ~/.cache/gitreview/
+Diff cache, keyed by base, head and mtime.
+.TP
+.I .gitreview/checklist.md
+Review checklist for the repository.
+.TP
+.I .gitreview/notes.md
+Author notes for the repository.
+.TP
+.I review-<base>.md, review-<base>.json
+Exports, written to the repository root unless GITREVIEW_EXPORT_DIR is set.
+.SH ENVIRONMENT
+.TP
+.B GITREVIEW_CONFIG
+Read settings from this file instead of the default config path.
+.TP
+.B GITREVIEW_STATE_DIR
+Move the state directory.
+.TP
+.B GITREVIEW_CACHE_DIR
+Move the diff cache directory.
+.TP
+.B GITREVIEW_EXPORT_DIR
+Write exports to this directory instead of the repository root.
+.TP
+.B OPENCODE_URL
+Base URL of the opencode server.
+.TP
+.B OPENCODE_PASSWORD
+Password for the opencode server.
+.TP
+.B NO_COLOR
+Keep ANSI colour out of the interface when set.
+.TP
+.B EDITOR, VISUAL
+Editor opened when a jump leaves the diff.
+.SH EXIT STATUS
+.TP
+.B 0
+The run completed, or the requested summary or help was printed.
+.TP
+.B 1
+The run failed, for example a git read error or an unreachable opencode server.
+.TP
+.B 2
+The command line or the config file was invalid, or a flag was given a bad
+value.
+.SH SEE ALSO
+.BR git (1),
+.BR gh (1),
+.BR glab (1),
+.BR opencode (1)
