@@ -46,9 +46,11 @@ import {
   type TreeFile,
 } from "./ui/components"
 import { commentIndex, createRowCache, numberOf, sideOf, type LineRow } from "./review/model"
+import { rangeLoc, selectionRange, validateSelection, type SelectionFailure } from "./review/selection"
 import { budgetState, chunkPlan, elapsed, inspectionRate, reviewSize } from "./review/budget"
 import { BudgetLine, BudgetPanel } from "./ui/budget"
 import { ComposerOverlay, FilterOverlay, GoToOverlay, PickerOverlay, SearchOverlay } from "./ui/overlays"
+import { SelectionBar } from "./ui/selection"
 import { findMatches, type SearchMatch } from "./search"
 
 export type AppProps = {
@@ -96,7 +98,9 @@ export function App(props: AppProps) {
   const [status, setStatus] = createSignal(props.initialNote)
   const [error, setError] = createSignal("")
 
-  const [composer, setComposer] = createSignal<{ line: DiffLine } | null>(null)
+  const [composer, setComposer] = createSignal<{ line: DiffLine; endLine?: DiffLine } | null>(null)
+  const [selecting, setSelecting] = createSignal<number | null>(null)
+  const [suggestionMode, setSuggestionMode] = createSignal(false)
   const [draft, setDraft] = createSignal("")
   const [draftSeverity, setDraftSeverity] = createSignal<Severity>("minor")
   const [draftCategory, setDraftCategory] = createSignal<Category>("question")
@@ -143,6 +147,19 @@ export function App(props: AppProps) {
   const commentCount = (path: string) => index().count(path)
 
   const rows = createMemo(() => rowCache.rowsForFile(currentFile(), comments()))
+
+  const selection = createMemo(() => {
+    const anchor = selecting()
+    return anchor === null ? null : selectionRange(rows(), anchor, cursor())
+  })
+  const selectionFailure = createMemo(() => validateSelection(rows(), selection()))
+  const composerBar = createMemo(() => {
+    const target = composer()
+    if (!target) return null
+    const start = numberOf(target.line)
+    const end = target.endLine ? numberOf(target.endLine) : start
+    return { loc: end > start ? `${start}-${end}` : String(start), range: end > start }
+  })
 
   const budgetSize = createMemo(() => reviewSize(allFiles()))
   const budgetElapsed = createMemo(() => elapsed(startedAt(), now()))
@@ -194,6 +211,7 @@ export function App(props: AppProps) {
     setCursor(0)
     setTop(0)
     setLeft(0)
+    setSelecting(null)
   }
 
   const ensureSelection = () => {
@@ -309,16 +327,60 @@ export function App(props: AppProps) {
     setDraft("")
     setDraftSeverity("minor")
     setDraftCategory("question")
+    setSuggestionMode(false)
     setComposer({ line })
+  }
+
+  const describeFailure = (failure: SelectionFailure | null): string => {
+    if (!failure) return ""
+    if (failure.reason === "mixed-side") return "mixed add/del — select one side"
+    if (failure.reason === "across-hunks") return "selection crosses a hunk"
+    return "select at least one line"
+  }
+
+  const startSelection = () => {
+    const index = nearestLine()
+    if (index < 0) return setStatus("nothing to select in this file")
+    setCursor(index)
+    setSelecting(index)
+    const range = selectionRange(rows(), index, index)
+    setStatus(range ? `select ${rangeLoc(range)} — j/k extend · c comment · esc cancel` : "nothing to select")
+  }
+
+  const cancelSelection = () => {
+    setSelecting(null)
+    setStatus("selection cancelled")
+  }
+
+  const openSelectionComposer = () => {
+    const anchor = selecting()
+    if (anchor === null) return
+    const list = rows()
+    const range = selectionRange(list, anchor, cursor())
+    const failure = validateSelection(list, range)
+    if (!range || failure) return setStatus(describeFailure(failure))
+    const first = range.rows[0].line
+    const last = range.rows[range.rows.length - 1].line
+    setComposer({ line: first, endLine: last === first ? undefined : last })
+    setDraft("")
+    setDraftSeverity("minor")
+    setDraftCategory("question")
+    setSuggestionMode(false)
+    setSelecting(null)
+    setStatus(`comment ${rangeLoc(range)} — ctrl+y suggestion`)
   }
 
   const saveComposer = () => {
     const target = composer()
     if (!target) return
-    const note = draft().trim()
-    setComposer(null)
-    if (!note) return
     const file = currentFile()
+    const suggesting = suggestionMode()
+    const suggestion = suggesting ? draft().trimEnd() : ""
+    const note = suggesting ? "" : draft().trim()
+    setComposer(null)
+    setSuggestionMode(false)
+    if (suggesting && !suggestion) return setStatus("suggestion cancelled — empty replacement")
+    if (!suggesting && !note) return
     if (!file) return
     setComments((list) => [
       ...list,
@@ -330,6 +392,8 @@ export function App(props: AppProps) {
         note,
         severity: draftSeverity(),
         category: draftCategory(),
+        endLine: target.endLine ? numberOf(target.endLine) : undefined,
+        suggestion: suggesting ? suggestion : undefined,
       }),
     ])
     persist()
@@ -379,6 +443,7 @@ export function App(props: AppProps) {
       const { files: next, note } = await loadDiff(props.options)
       setAllFiles(next)
       setComments((list) => reanchor(list, next))
+      setSelecting(null)
       if (!next.some((file) => file.path === currentPath())) setCurrentPath(next[0]?.path ?? "")
       clamp()
       setStatus([reason, note].filter(Boolean).join(" · "))
@@ -540,7 +605,15 @@ export function App(props: AppProps) {
       }
 
       if (composer()) {
-        if (name === "escape") return setComposer(null)
+        if (key.ctrl && name === "y") {
+          setSuggestionMode((value) => !value)
+          return setStatus(suggestionMode() ? "suggestion mode — draft is the replacement" : "note mode")
+        }
+        if (name === "escape") {
+          setComposer(null)
+          setSuggestionMode(false)
+          return
+        }
         if (name === "return") return saveComposer()
         if (name === "tab") {
           if (key.shift) setDraftCategory((value) => nextCategory(value))
@@ -589,6 +662,14 @@ export function App(props: AppProps) {
       }
 
       if (key.ctrl && name === "c") return quit()
+
+      if (selecting() !== null) {
+        if (name === "escape" || ((name === "v" || name === "V") && upper)) return cancelSelection()
+        if (name === "j" || name === "down") return move(1)
+        if (name === "k" || name === "up") return move(-1)
+        if (name === "c" || name === "return") return openSelectionComposer()
+        return
+      }
 
       // Two-key prefixes, as in vim: gg, dd, zo/zc/za.
       if (pending() === "g") {
@@ -699,6 +780,7 @@ export function App(props: AppProps) {
         persist()
         if (advanceTo && advanceTo !== file.path) selectFile(advanceTo)
       }
+      if ((name === "v" || name === "V") && upper) return startSelection()
       if (name === "v") {
         const next = !hideReviewed()
         setHideReviewed(next)
@@ -920,6 +1002,42 @@ export function App(props: AppProps) {
           severity={draftSeverity()}
           category={draftCategory()}
         />
+      </Show>
+
+      <Show when={composer() && (suggestionMode() || composerBar()?.range)}>
+        <box position="absolute" bottom={7} left={treeWidth()} right={1} height={1} flexDirection="column">
+          <SelectionBar
+            loc={`${currentFile()?.path ?? ""}:${composerBar()?.loc ?? ""}`}
+            hint={
+              suggestionMode()
+                ? "replacement text · ctrl+y note · enter save · esc cancel"
+                : "range · ctrl+y suggestion · enter save · esc cancel"
+            }
+            suggestion={suggestionMode()}
+          />
+        </box>
+      </Show>
+
+      <Show when={selecting() !== null}>
+        <box
+          position="absolute"
+          bottom={3}
+          left={treeWidth()}
+          right={1}
+          height={3}
+          border
+          borderStyle="single"
+          borderColor={selectionFailure() ? C.error : C.accent}
+          backgroundColor={C.panel}
+          title=" range "
+          flexDirection="column"
+        >
+          <SelectionBar
+            loc={`${currentFile()?.path ?? ""}:${selection() ? rangeLoc(selection()!) : ""}`}
+            hint="j/k extend · c comment · esc cancel"
+            error={describeFailure(selectionFailure())}
+          />
+        </box>
       </Show>
 
       <Show when={picker()}>
