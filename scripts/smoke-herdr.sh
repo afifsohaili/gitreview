@@ -17,7 +17,11 @@ created=$(herdr tab create --workspace "$HERDR_WORKSPACE_ID" --label "$label" --
 tab=$(jq -r '.result.tab.tab_id' <<<"$created")
 pane=$(jq -r '.result.root_pane.pane_id' <<<"$created")
 
-cleanup() { herdr tab close "$tab" >/dev/null 2>&1 || true; [ -n "${export_dir:-}" ] && rm -rf "$export_dir"; }
+cleanup() {
+  herdr tab close "$tab" >/dev/null 2>&1 || true
+  [ -n "${export_dir:-}" ] && rm -rf "$export_dir"
+  [ -n "${state_dir:-}" ] && rm -rf "$state_dir"
+}
 trap cleanup EXIT
 
 screen() { herdr pane read "$pane" --source visible --lines 60 --format text; }
@@ -36,7 +40,8 @@ send() { herdr pane send-keys "$pane" "$@"; sleep 0.35; }
 type_text() { herdr pane send-text "$pane" "$1"; sleep 0.25; }
 
 export_dir=$(mktemp -d)
-herdr pane run "$pane" "clear; GITREVIEW_EXPORT_DIR=$export_dir bun run bin/gitreview.ts $base" >/dev/null
+state_dir=$(mktemp -d)
+herdr pane run "$pane" "clear; GITREVIEW_STATE_DIR=$state_dir GITREVIEW_EXPORT_DIR=$export_dir bun run bin/gitreview.ts $base" >/dev/null
 herdr pane wait-output "$pane" --match "target" --source visible --timeout 30000 >/dev/null \
   || fail "the TUI never painted its footer"
 
@@ -89,6 +94,28 @@ expect "wrap off" "W turns wrapping off"
 send ctrl+p
 expect "go to file" "ctrl+p opens the file picker"
 send escape
+
+send Z
+expect "focus " "Z turns focus mode on"
+expect "· hunk " "the focus header names the hunk"
+send ]
+send h
+screen | grep -qE "focus [0-9]+/[0-9]+|every hunk in this file is seen" || fail "]h does not step to another hunk"
+echo "ok: ]h steps hunks"
+send [
+send h
+screen | grep -qE "focus [0-9]+/[0-9]+|every hunk in this file is seen" || fail "[h does not step back"
+echo "ok: [h steps back"
+
+send F
+type_text "budget"
+send return
+expect "matches" "F search still works in focus mode"
+send n
+expect "focus " "focus follows a search jump"
+
+send Z
+expect "focus off" "Z turns focus mode off"
 
 send c
 expect "comment" "c opens the composer"
