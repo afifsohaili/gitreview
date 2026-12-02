@@ -23,7 +23,7 @@ import { buildTree, type TreeRow } from "./tree"
 import { applyNoiseFilter, applyPathFilter, applyReviewedFilter, compilePathFilter } from "./filter"
 import { loadDiff, type DiffOptions } from "./git"
 import { listSessions, sendPrompt, sessionLabel, type Session } from "./opencode"
-import { saveState, type Persisted } from "./state"
+import { saveState, stateDir, type Persisted } from "./state"
 import { C, STATUS_COLOR, applyPalette, resolvePalette } from "./ui/theme"
 import { detectBackground, detectColorDepth } from "./ui/theme-detect"
 import { highlight, languageForPath } from "./syntax"
@@ -51,6 +51,14 @@ import { budgetState, chunkPlan, elapsed, inspectionRate, reviewSize } from "./r
 import { BudgetLine, BudgetPanel } from "./ui/budget"
 import { ComposerOverlay, FilterOverlay, GoToOverlay, PickerOverlay, SearchOverlay } from "./ui/overlays"
 import { SelectionBar } from "./ui/selection"
+import {
+  deleteCommentsInRange,
+  operatorSummary,
+  operatorTarget,
+  osc52Sequence,
+  parseOperator,
+  yankPayload,
+} from "./ui/operators"
 import { findMatches, type SearchMatch } from "./search"
 import { HelpOverlay, filterHelp, helpEntries } from "./ui/help"
 import { Footer, type FooterContext } from "./ui/footer"
@@ -540,7 +548,7 @@ export function App(props: AppProps) {
     setCursor(index)
     setSelecting(index)
     const range = selectionRange(rows(), index, index)
-    setStatus(range ? `select ${rangeLoc(range)} — j/k extend · c comment · esc cancel` : "nothing to select")
+    setStatus(range ? `select ${rangeLoc(range)} — j/k extend · y yank · d delete · c comment · esc cancel` : "nothing to select")
   }
 
   const cancelSelection = () => {
@@ -564,6 +572,57 @@ export function App(props: AppProps) {
     setSuggestionMode(false)
     setSelecting(null)
     setStatus(`comment ${rangeLoc(range)} — ctrl+y suggestion`)
+  }
+
+  const writeYank = (payload: string, summary: string) => {
+    const sequence = osc52Sequence(payload, process.env, Boolean(process.stdout.isTTY))
+    if (sequence) {
+      process.stdout.write(sequence)
+      return setStatus(`${summary} · copied`)
+    }
+    const file = path.join(stateDir(), "yank.txt")
+    void Bun.write(file, payload).then(
+      () => setStatus(`${summary} · no OSC52 · ${payload.replace(/\n/g, " ⏎ ")} · wrote ${file}`),
+      (caught) =>
+        setError(`yank: cannot write ${file} (${(caught as Error).message}); copy the status line by hand`),
+    )
+  }
+
+  const yankLine = () => {
+    const at = nearestLine()
+    if (at < 0) return setStatus("nothing to yank in this file")
+    const picked = operatorTarget({ path: currentFile()?.path ?? "", rows: rows() }, at, at, "yank")
+    if (!picked) return setStatus("nothing to yank in this file")
+    writeYank(yankPayload(picked, "", "path"), operatorSummary("yank", picked))
+  }
+
+  const yankFile = () => {
+    const file = currentFile()
+    if (!file) return setStatus("no file to yank")
+    writeYank(file.path, `yanked file ${file.path}`)
+  }
+
+  const yankSelection = () => {
+    const anchor = selecting()
+    if (anchor === null) return
+    const picked = operatorTarget({ path: currentFile()?.path ?? "", rows: rows() }, anchor, cursor(), "yank")
+    if (!picked) return setStatus("nothing to yank in this selection")
+    writeYank(yankPayload(picked, "", "path"), operatorSummary("yank", picked))
+    setSelecting(null)
+  }
+
+  const deleteSelectionComments = () => {
+    const anchor = selecting()
+    if (anchor === null) return
+    const picked = operatorTarget({ path: currentFile()?.path ?? "", rows: rows() }, anchor, cursor(), "delete")
+    if (!picked) return setStatus("nothing to delete in this selection")
+    const ids = deleteCommentsInRange(comments(), picked)
+    setSelecting(null)
+    if (ids.length === 0) return setStatus(operatorSummary("delete", picked, 0))
+    const remove = new Set(ids)
+    setComments((list) => list.filter((comment) => !remove.has(comment.id)))
+    persist()
+    setStatus(operatorSummary("delete", picked, ids.length))
   }
 
   const saveComposer = () => {
@@ -932,6 +991,11 @@ export function App(props: AppProps) {
         if (name === "escape" || ((name === "v" || name === "V") && upper)) return cancelSelection()
         if (name === "j" || name === "down") return move(1)
         if (name === "k" || name === "up") return move(-1)
+        const operator = parseOperator(name, "")
+        if (operator && !upper) {
+          if (operator.operator === "yank") return yankSelection()
+          if (operator.operator === "delete") return deleteSelectionComments()
+        }
         if (name === "c" || name === "return") return openSelectionComposer()
         return
       }
@@ -967,6 +1031,10 @@ export function App(props: AppProps) {
         if (name === "c") return foldDir("close")
         if (name === "a") return foldDir("toggle")
         return
+      }
+
+      if ((name === "y" || name === "Y") && !key.ctrl && !key.meta) {
+        if (parseOperator("y", "")?.operator === "yank") return upper || name === "Y" ? yankFile() : yankLine()
       }
 
       if (key.ctrl && (name === "n" || name === "j")) return moveFile(takeCount())
@@ -1352,7 +1420,7 @@ export function App(props: AppProps) {
         >
           <SelectionBar
             loc={`${currentFile()?.path ?? ""}:${selection() ? rangeLoc(selection()!) : ""}`}
-            hint="j/k extend · c comment · esc cancel"
+            hint="j/k extend · y yank · d delete · c comment · esc cancel"
             error={describeFailure(selectionFailure())}
           />
         </box>
