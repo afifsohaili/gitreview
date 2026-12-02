@@ -176,6 +176,15 @@ import { submitReview as submitMergeRequest } from "./gitlab"
 import { limitFiles } from "./diff"
 import { SideBySideView, columnWidths, splitRows as splitViewRows } from "./ui/view"
 import { mouseHandler, type MouseView } from "./ui/mouse"
+import {
+  actionForKey,
+  bindingTable,
+  countDigit,
+  defaultKeymap,
+  prefixStarts,
+  type Keymap,
+} from "./ui/keys"
+import type { ActionId } from "./ui/keymap"
 
 export type AppProps = {
   repo: string
@@ -191,16 +200,21 @@ export type AppProps = {
   prEvent?: "COMMENT" | "APPROVE" | "REQUEST_CHANGES"
   branch?: string
   tickets?: unknown
+  keymap?: Keymap
+  counts?: boolean
 }
 
 const EMPTY_SEEN: ReadonlySet<number> = new Set<number>()
 const RELOAD_CHUNK = 64 * 1024
 const RELOAD_BATCH = 16
+const DEFAULT_BINDINGS = bindingTable(defaultKeymap())
 
 export function App(props: AppProps) {
   const renderer = useRenderer()
   const dimensions = useTerminalDimensions()
   const rowCache = createRowCache()
+  const keyBindings = bindingTable(props.keymap ?? defaultKeymap())
+  const keyPrefixes = prefixStarts(keyBindings)
 
   const [allFiles, setAllFiles] = createSignal<DiffFile[]>(props.initialFiles)
   const [noise, setNoise] = createSignal(props.state?.noiseFilter ?? false)
@@ -317,7 +331,7 @@ export function App(props: AppProps) {
     Math.max(10, dimensions().width - treeWidth() - 4 - 9 - (outlineShown() ? OUTLINE_COLUMN_WIDTH : 0))
   const half = () => Math.max(1, Math.floor(view() / 2))
   const takeCount = () => {
-    const value = Math.max(1, count())
+    const value = props.counts === false ? 1 : Math.max(1, count())
     setCount(0)
     return value
   }
@@ -1608,6 +1622,101 @@ export function App(props: AppProps) {
       // Terminals disagree on shift: some report "J", some "j" with shift.
       const upper = key.shift === true || (typeof key.sequence === "string" && /^[A-Z]$/.test(key.sequence))
 
+      const runAction = (id: ActionId) => {
+        switch (id) {
+          case "quit":
+            return quit()
+          case "move-down":
+            return upper ? moveFile(takeCount()) : move(takeCount())
+          case "move-up":
+            return upper ? moveFile(-takeCount()) : move(-takeCount())
+          case "move-file-down":
+            return moveFile(takeCount())
+          case "move-file-up":
+            return moveFile(-takeCount())
+          case "half-page-down":
+            return move(half() * takeCount())
+          case "half-page-up":
+            return move(-half() * takeCount())
+          case "page-down":
+            return move(view() * takeCount())
+          case "page-up":
+            return move(-view() * takeCount())
+          case "scroll-down":
+            return setTop((value) => Math.min(Math.max(0, rows().length - view()), value + 1))
+          case "scroll-up":
+            return setTop((value) => Math.max(0, value - 1))
+          case "top":
+            return move(-rows().length)
+          case "bottom":
+            return move(rows().length)
+          case "scroll-left":
+            return scrollLeft(-4)
+          case "scroll-right":
+            return scrollLeft(4)
+          case "scroll-start":
+            return scrollLeft(-Infinity)
+          case "go-to-file":
+            setGoTo(true)
+            setGoQuery("")
+            setGoCursor(0)
+            return
+          case "filter":
+            setFiltering(true)
+            return setFilterDraft(pathFilter())
+          case "comment":
+            if (name === "return" && outlineShown()) return jumpOutline()
+            return openComposer()
+          case "delete-comment":
+            return deleteComment()
+          case "send-all":
+            return void send()
+          case "send-one": {
+            const target = currentComment()
+            if (!target) return setStatus("cursor is not on a comment")
+            return void send(target)
+          }
+          case "pick-session":
+            return void openPicker()
+          case "reviewed":
+            return markReviewed()
+          case "reload":
+            return void reload("reloaded")
+          case "hide-reviewed": {
+            const next = !hideReviewed()
+            setHideReviewed(next)
+            persist()
+            if (next) {
+              const first = tree().find(
+                (row): row is TreeFile => row.kind === "file" && !reviewed().has(row.file.path),
+              )
+              if (first) selectFile(first.file.path)
+              else setStatus("every file is reviewed")
+            }
+            return setStatus(next ? "reviewed hidden" : "reviewed shown")
+          }
+          case "toggle-noise":
+            setNoise((value) => !value)
+            persist()
+            setCursor(0)
+            setTop(0)
+            setLeft(0)
+            return setStatus(noise() ? "noise hidden" : "noise shown")
+          case "watch":
+            return toggleWatch()
+          case "fold-open":
+            return foldDir("open")
+          case "fold-close":
+            return foldDir("close")
+          case "fold-toggle":
+            return foldDir("toggle")
+          default: {
+            const uncovered: never = id
+            throw new Error(`runAction: unhandled action ${uncovered}`)
+          }
+        }
+      }
+
       const activeRecording = recording()
       if (activeRecording && activeMacros.length === 0) {
         if (upper && name === "q") {
@@ -1936,8 +2045,9 @@ export function App(props: AppProps) {
 
       if (key.ctrl && name === "c") return quit()
 
-      if (!key.ctrl && !key.meta && /^[1-9]$/.test(name)) {
-        setCount((value) => Math.min(999, value * 10 + Number(name)))
+      const digit = countDigit(keyToken(key), props.counts !== false)
+      if (digit !== null) {
+        setCount((value) => Math.min(999, value * 10 + digit))
         return
       }
 
@@ -1965,6 +2075,19 @@ export function App(props: AppProps) {
           return
         }
         return
+      }
+
+      if (pending() === "") {
+        const token = keyToken(key)
+        if (keyPrefixes.has(token)) {
+          setPending(token)
+          return
+        }
+        const action = actionForKey(token, keyBindings, DEFAULT_BINDINGS)
+        if (action !== null) {
+          runAction(action)
+          return
+        }
       }
 
       // Two-key prefixes, as in vim: gg, dd, zo/zc/za.

@@ -79,6 +79,71 @@ export function defaultKeymap(): Keymap {
   return keymap
 }
 
+/** A key token to the one action that runs it. */
+export type BindingTable = Map<string, ActionId>
+
+const NAMED_TOKENS: ReadonlySet<string> = new Set(Object.values(NAMED))
+
+function normaliseKey(raw: string): string | null {
+  if (raw === " ") return "space"
+  const trimmed = raw.trim()
+  if (trimmed.length === 0 || /\s/.test(trimmed)) return null
+  const parts = trimmed.split("+")
+  if (parts.some((part) => part.length === 0)) return null
+  const base = parts[parts.length - 1]
+  const named = NAMED[base.toLowerCase()]
+  if (parts.length === 1) return named ?? base
+  const modifiers = parts.slice(0, -1).map((part) => MODIFIERS[part.toLowerCase()] ?? part.toLowerCase())
+  return [...modifiers, named ?? base.toLowerCase()].join("+")
+}
+
+/** Flattens a keymap into one lookup table. A repeated key keeps its last action. */
+export function bindingTable(keymap: Keymap): BindingTable {
+  const table: BindingTable = new Map()
+  for (const [action, keys] of Object.entries(keymap) as [ActionId, string[]][]) {
+    for (const raw of keys) {
+      const key = normaliseKey(raw)
+      if (key !== null) table.set(key, action)
+    }
+  }
+  return table
+}
+
+function isSequenceKey(key: string): boolean {
+  return key.length > 1 && !key.includes("+") && !NAMED_TOKENS.has(key)
+}
+
+/** The first key of every multi-key binding, such as `g` for `gg`. */
+export function prefixStarts(table: BindingTable): Set<string> {
+  const starts = new Set<string>()
+  for (const key of table.keys()) {
+    if (!isSequenceKey(key)) continue
+    for (let index = 1; index < key.length; index++) starts.add(key.slice(0, index))
+  }
+  return starts
+}
+
+/**
+ * The action for one pressed key. A key in `table` wins, then an untouched
+ * default in `defaults`; an unbound key returns null so the caller can fall
+ * through to its fixed handling.
+ */
+export function actionForKey(
+  keyToken: string,
+  table: BindingTable,
+  defaults: BindingTable,
+): ActionId | null {
+  const key = normaliseKey(keyToken)
+  if (key === null) return null
+  return table.get(key) ?? defaults.get(key) ?? null
+}
+
+/** A typed digit that starts or extends a count, or null when counts are off. */
+export function countDigit(keyToken: string, enabled: boolean): number | null {
+  if (!enabled) return null
+  return /^[1-9]$/.test(keyToken) ? Number(keyToken) : null
+}
+
 function cloneKeymap(keys: Keymap): Keymap {
   const copy = {} as Keymap
   for (const action of Object.keys(keys) as ActionId[]) copy[action] = [...keys[action]]

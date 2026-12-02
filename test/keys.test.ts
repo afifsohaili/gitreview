@@ -7,13 +7,18 @@ import { KEYMAP } from "../src/ui/keymap"
 import {
   COUNTED_ACTIONS,
   KeymapError,
+  actionForKey,
   applyCount,
+  bindingTable,
+  countDigit,
   defaultKeymap,
   escapeAction,
   formatKey,
   loadKeymap,
   parseKeymapFile,
+  prefixStarts,
   resolveSequence,
+  type Keymap,
   type SequenceState,
   type EscapeAction,
 } from "../src/ui/keys"
@@ -249,6 +254,102 @@ describe("applyCount", () => {
     expect(COUNTED_ACTIONS.has("move-up")).toBe(false)
     expect(COUNTED_ACTIONS.has("scroll-down")).toBe(false)
     expect(COUNTED_ACTIONS.has("quit")).toBe(false)
+  })
+})
+
+describe("bindingTable", () => {
+  const defaults = bindingTable(defaultKeymap())
+
+  it("maps every key in the keymap to its action", () => {
+    expect(defaults.get("j")).toBe("move-down")
+    expect(defaults.get("down")).toBe("move-down")
+    expect(defaults.get("ctrl+p")).toBe("go-to-file")
+    expect(defaults.get("gg")).toBe("top")
+    expect(defaults.size).toBe(KEYMAP.reduce((total, entry) => total + entry.keys.length, 0))
+  })
+
+  it("keeps multi-key sequences whole and records their starts", () => {
+    expect(defaults.has("g")).toBe(false)
+    expect(prefixStarts(defaults).has("g")).toBe(true)
+    expect(prefixStarts(defaults).has("]")).toBe(true)
+    expect(prefixStarts(defaults).has("z")).toBe(true)
+    expect(prefixStarts(defaults).has("c")).toBe(false)
+    expect(prefixStarts(defaults).has("p")).toBe(false)
+  })
+
+  it("normalises modifier aliases to their canonical token", () => {
+    const keymap = { ...defaultKeymap(), "go-to-file": ["control+p"] } as Keymap
+    expect(bindingTable(keymap).get("ctrl+p")).toBe("go-to-file")
+  })
+
+  it("does not crash when a key appears twice, and names one owner", () => {
+    const keymap = { ...defaultKeymap(), "move-down": ["j"], "move-up": ["j"] } as Keymap
+    const table = bindingTable(keymap)
+    expect(table.get("j")).toBe("move-up")
+  })
+
+  it("tolerates an action with no keys", () => {
+    const keymap = { ...defaultKeymap(), "move-down": [] } as Keymap
+    const table = bindingTable(keymap)
+    expect(table.has("j")).toBe(false)
+    expect(table.has("down")).toBe(false)
+    expect(table.get("k")).toBe("move-up")
+  })
+})
+
+describe("actionForKey", () => {
+  const defaults = bindingTable(defaultKeymap())
+
+  it("resolves a remapped key to the new action", () => {
+    const table = bindingTable(loadKeymap({ "move-down": ["n"] }).keymap)
+    expect(actionForKey("n", table, defaults)).toBe("move-down")
+  })
+
+  it("resolves aliases from the keyboard and from config", () => {
+    expect(actionForKey("return", defaults, defaults)).toBe("comment")
+    expect(actionForKey("pgdn", defaults, defaults)).toBe("page-down")
+    expect(actionForKey("control+p", defaults, defaults)).toBe("go-to-file")
+    expect(actionForKey("ctrL+J", defaults, defaults)).toBe("move-file-down")
+  })
+
+  it("falls back to the default table for an uncovered key", () => {
+    const table = bindingTable({ "move-down": ["n"] } as Keymap)
+    expect(actionForKey("k", table, defaults)).toBe("move-up")
+    expect(actionForKey("gg", table, defaults)).toBe("top")
+  })
+
+  it("returns null for a key nobody bound", () => {
+    expect(actionForKey("5", defaults, defaults)).toBeNull()
+    expect(actionForKey("", defaults, defaults)).toBeNull()
+  })
+
+  it("lets a single key win once its action stops being a prefix", () => {
+    const keymap = { ...loadKeymap({ top: ["ctrl+t"] }).keymap, "move-down": ["g"] } as Keymap
+    const table = bindingTable(keymap)
+    expect(prefixStarts(table).has("g")).toBe(false)
+    expect(actionForKey("g", table, defaults)).toBe("move-down")
+  })
+
+  it("keeps a prefix start ahead of a custom single-key binding", () => {
+    const table = bindingTable({ ...loadKeymap({ "move-down": ["g"] }).keymap } as Keymap)
+    expect(prefixStarts(table).has("g")).toBe(true)
+  })
+})
+
+describe("countDigit", () => {
+  it("reads 1-9 as a count when counts are on", () => {
+    expect(countDigit("5", true)).toBe(5)
+    expect(countDigit("9", true)).toBe(9)
+  })
+
+  it("ignores 0, modifiers, named keys and anything when counts are off", () => {
+    expect(countDigit("0", true)).toBeNull()
+    expect(countDigit("ctrl+5", true)).toBeNull()
+    expect(countDigit("return", true)).toBeNull()
+    expect(countDigit("5", false)).toBeNull()
+    expect(actionForKey("0", bindingTable(defaultKeymap()), bindingTable(defaultKeymap()))).toBe(
+      "scroll-start",
+    )
   })
 })
 
