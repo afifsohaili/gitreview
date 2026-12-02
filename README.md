@@ -67,6 +67,7 @@ base is `origin/HEAD`, else `HEAD`.
 | `--staged` | review the index instead of the working tree; untracked files are skipped |
 | `--merge-base` | diff from the merge base with `<ref>` |
 | `--since <date>` | diff from the last commit before this date |
+| `--diff-file <path\|->` | read a patch from a file, or stdin with `-`, instead of git |
 | `--json` | print the diff summary as JSON and exit; cannot combine with `--stat` |
 | `--stat` | print one `+n -n` line per file plus a total, then exit |
 | `--theme <dark\|light>` | interface theme (default `dark`) |

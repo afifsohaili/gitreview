@@ -201,6 +201,8 @@ App owner: 47.
 | 7 | `a8d8c7e` cache, `8b1f70c` submodule, `3791645` binary, `6ff54b2` indexer, `171a2b9` macros, integration | 986 → 1172 | initial load reads/writes the disk cache (second launch shows `cache`); macros persist in state; indexer, binary description, submodule range and streaming parser are merged and tested but not yet surfaced in the UI |
 | 8 | `da9cf00` bulk, `06a93fc` outline, `fdcecd7` quickfix, `7fc4a47` commands, `be6e143` blame, integration | 1172 → 1328 | command mode takes args/history/sequences; quickfix on `ctrl+q`; blame on `B`; space selects a file and the palette acts on the selection; outline model is merged but not surfaced |
 | 9 | `b004af7` tickets, `9556a0c` whitespace, `3ca3c73` commits, `88885fb` resolve, `aa8df40` history, integration | 1328 → 1555 | `g h` history overlay (agent-wired); `g d` follows an import; `g t` opens a ticket; `:ignore-whitespace` filters reindents; commit-by-commit and whitespace marks are merged but not surfaced; `g e` editor handoff not wired |
+| 10 | `321395a` gitlab, `c9dc45d` safety, `6fb9378` package, `b23c41c` fuzz, `439684e` clipboard, integration | 1555 → 1739 | `mr` subcommand, `--diff-file`, OSC52 copy, load-time control stripping, prompt redaction, compiled binary, completions, man page, fuzz + snapshots |
+
 
 
 
@@ -223,6 +225,27 @@ The adversarial verifier found five real defects the green tests missed:
 Still open: opencode discovery is cached for the process lifetime and SSE does not
 reconnect (workstream 31/36 territory); `--exclude` on the CLI replaces config
 excludes by design; two weak tests were strengthened.
+
+
+## Wiring audit (after wave 10)
+
+Fully wired (38): loader, render cache, taxonomy, opencode send/list, CLI/config,
+search, theme, syntax, budget, checklist, selection, export, state v2, counts,
+side-by-side/wrap/mouse, GitHub PR, docs/CI, analytics, playlist, risk, notes,
+operators, focus, comment ops, cache, macros, commands, bulk, quickfix, blame,
+history, resolver `g d`, ignore-whitespace, tickets, GitLab MR, clipboard/stdin,
+safety, fuzz/snapshots, packaging.
+
+Partial (6): custom keymap JSON (validated, dispatch fixed), memory unload plan
+(report only), `g e` editor handoff, whitespace marks, outline (model only),
+large-diff fold (limit wired, fold not).
+
+Library-only (6): diff-quality extras (char runs, moved lines, function context),
+streaming reload, background indexer, binary/image description, submodule range,
+commit-by-commit mode.
+
+Final integration wave: surface binary, submodule, diff-quality, then outline,
+commits, indexer and streaming.
 
 ## Definition of 100x
 

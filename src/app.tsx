@@ -81,6 +81,7 @@ import { blameCacheKey, blameGutter, blameRange, readBlameCache, writeBlameCache
 import { openTicket, parseTicketConfig, ticketLine, ticketsFromContext, ticketUrls } from "./tickets"
 import { parseImports, resolveSpecifier } from "./resolve"
 import { ignoreWhitespaceFilter } from "./whitespace"
+import { safePrompt, safeQuote } from "./safety"
 import { formatAge, historySummary, readFileHistory, type FileCommit } from "./history"
 import {
   back as jumpBack,
@@ -160,6 +161,7 @@ import {
   type CommandSpec,
 } from "./ui/commands"
 import { submitReview } from "./github"
+import { submitReview as submitMergeRequest } from "./gitlab"
 import { limitFiles } from "./diff"
 import { SideBySideView, columnWidths, splitRows as splitViewRows } from "./ui/view"
 import { mouseHandler, type MouseView } from "./ui/mouse"
@@ -174,6 +176,7 @@ export type AppProps = {
   noColor?: boolean
   theme?: "dark" | "light"
   pr?: string
+  mr?: string
   prEvent?: "COMMENT" | "APPROVE" | "REQUEST_CHANGES"
   branch?: string
   tickets?: unknown
@@ -585,13 +588,18 @@ export function App(props: AppProps) {
   }
 
   const submitGithub = async () => {
-    if (!props.pr) return setStatus("start with gitreview pr <n> to submit a review")
+    if (!props.pr && !props.mr) return setStatus("start with gitreview pr <n> or mr <n> to submit")
     const review = toGithubReview(comments(), { base: props.base, fileCount: files().length })
     try {
-      const result = await submitReview(
-        { ref: props.pr, body: review.body, event: props.prEvent ?? "COMMENT", comments: review.comments },
-        props.repo,
-      )
+      const request = {
+        ref: (props.pr ?? props.mr)!,
+        body: review.body,
+        event: props.prEvent ?? "COMMENT",
+        comments: review.comments,
+      }
+      const result = props.mr
+        ? await submitMergeRequest(request, props.repo)
+        : await submitReview(request, props.repo)
       setStatus(`submitted ${result.url}`)
     } catch (caught) {
       setError((caught as Error).message)
@@ -1259,7 +1267,9 @@ export function App(props: AppProps) {
         notesText ? `Author notes\n${notesText}` : "",
         gapText,
       ].filter(Boolean)
-      await sendPrompt(target.id, blocks.join("\n\n"))
+      const safe = safePrompt(blocks.join("\n\n"))
+      await sendPrompt(target.id, safe.text)
+      if (safe.redacted) setStatus("sent with secrets redacted")
       const ids = new Set(list.map((comment) => comment.id))
       setComments((all) => all.map((comment) => (ids.has(comment.id) ? { ...comment, status: "sent" } : comment)))
       persist()

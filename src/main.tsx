@@ -7,7 +7,9 @@ import { currentBranch, headMtimeMs, headSha, loadDiff, repoRoot, resolveBase, t
 import { cacheKey, pruneCache, readCache, writeCache } from "./cache"
 import { limitFiles } from "./diff"
 import { prDiff, prInfo } from "./github"
+import { mrDiff, mrInfo } from "./gitlab"
 import { parsePatch } from "./patch"
+import { sanitizePath, stripControl } from "./safety"
 import type { DiffFile } from "./types"
 import { loadState } from "./state"
 import { parseDiffFileArg, readDiffFromStdin, type DiffSource } from "./stdin"
@@ -130,6 +132,22 @@ async function run(argv: string[]): Promise<number> {
     void pruneCache({ maxBytes: 256 * 1024 * 1024 }).catch(() => undefined)
   }
 
+  const unsafe = files.filter((file) => !sanitizePath(file.path).ok).length
+  files = files
+    .filter((file) => sanitizePath(file.path).ok)
+    .map((file) => ({
+      ...file,
+      hunks: file.hunks.map((hunk) => ({
+        ...hunk,
+        header: stripControl(hunk.header, { keepTab: true, keepNewline: false }),
+        lines: hunk.lines.map((line) => ({
+          ...line,
+          text: stripControl(line.text, { keepTab: true, keepNewline: false }),
+        })),
+      })),
+    }))
+  if (unsafe > 0) note = [note, `${unsafe} unsafe paths dropped`].filter(Boolean).join(" · ")
+
   if (cli.json) {
     process.stdout.write(formatJson(diffBase, files))
     return 0
@@ -152,6 +170,7 @@ async function run(argv: string[]): Promise<number> {
     noColor: !config.color || process.env.NO_COLOR !== undefined,
     theme: config.theme,
     pr: cli.pr,
+    mr: cli.mr,
     prEvent: cli.prEvent,
     branch: source ? "" : await currentBranch(repo),
     tickets: config.tickets,

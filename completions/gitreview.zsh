@@ -13,6 +13,7 @@ _gitreview() {
     '--staged[review the index instead of the working tree]'
     '--merge-base[diff from the merge base with the base ref]'
     '--since[only commits after this date]:date:'
+    '--diff-file[read a patch from a file or stdin]:patch:_files'
     '--json[print the diff summary as JSON and exit]'
     '--stat[print one +n -n line per file with a total and exit]'
     '--no-color[keep ANSI colour out of the interface]'

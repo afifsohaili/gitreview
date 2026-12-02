@@ -1,5 +1,5 @@
 # gitreview long flags: --approve --request-changes --base --context --exclude
-# --no-untracked --untracked --staged --merge-base --since --json --stat
+# --no-untracked --untracked --staged --merge-base --since --diff-file --json --stat
 # --no-color --theme --config --version --help
 # The comments above are the sync anchor; every flag below is declared with -l.
 
@@ -18,6 +18,7 @@ complete -c gitreview -l untracked -d "include files git does not track yet"
 complete -c gitreview -l staged -d "review the index instead of the working tree"
 complete -c gitreview -l merge-base -d "diff from the merge base with the base ref"
 complete -c gitreview -l since -r -d "only commits after this date"
+complete -c gitreview -l diff-file -r -d "read a patch from a file or stdin"
 complete -c gitreview -l json -d "print the diff summary as JSON and exit"
 complete -c gitreview -l stat -d "print one +n -n line per file with a total and exit"
 complete -c gitreview -l no-color -d "keep ANSI colour out of the interface"

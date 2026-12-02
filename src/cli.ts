@@ -10,6 +10,7 @@ export type Cli = CliOverrides & {
   help: boolean
   configPath?: string
   pr?: string
+  mr?: string
   prEvent?: "COMMENT" | "APPROVE" | "REQUEST_CHANGES"
 }
 
@@ -64,10 +65,12 @@ export function parseArgs(argv: string[]): ParsedArgs {
   }
   let positional: string | undefined
 
-  if (argv[0] === "pr") {
+  if (argv[0] === "pr" || argv[0] === "mr") {
+    const kind = argv[0]
     const ref = argv[1]
-    if (!ref || ref.startsWith("-")) return fail("pr needs a pull request number or URL")
-    cli.pr = ref
+    if (!ref || ref.startsWith("-")) return fail(`${kind} needs a request number or URL`)
+    if (kind === "pr") cli.pr = ref
+    else cli.mr = ref
     argv = argv.slice(2)
   }
 
@@ -141,15 +144,18 @@ export function parseArgs(argv: string[]): ParsedArgs {
   }
 
   if (cli.json && cli.stat) return fail("--json and --stat cannot be combined")
-  if (cli.prEvent && !cli.pr) return fail("--approve and --request-changes require the pr subcommand")
+  if (cli.prEvent && !cli.pr && !cli.mr)
+    return fail("--approve and --request-changes require the pr or mr subcommand")
 
   return { ok: true, cli }
 }
 
 export const HELP = `gitreview [base] [options]
        gitreview pr <number|url|branch> [options]
+       gitreview mr <number|url|branch> [options]
 
   pr <ref>                review a GitHub pull request instead of a local diff
+  mr <ref>                review a GitLab merge request instead of a local diff
   --approve               submit the review as an approval (pr mode)
   --request-changes       submit the review requesting changes (pr mode)
 
@@ -161,6 +167,7 @@ export const HELP = `gitreview [base] [options]
   --staged                review the index instead of the working tree
   --merge-base            diff from the merge base with <ref>
   --since <date>          only commits after this date
+  --diff-file <path|->    read a patch from a file or stdin instead of git
 
   --json                  print the diff summary as JSON and exit
   --stat                  print one +n -n line per file with a total and exit

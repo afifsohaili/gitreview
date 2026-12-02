@@ -4,7 +4,7 @@ _gitreview() {
   cur="${COMP_WORDS[COMP_CWORD]}"
   prev="${COMP_WORDS[COMP_CWORD-1]}"
 
-  local flags="--approve --request-changes --base --context --exclude --no-untracked --untracked --staged --merge-base --since --json --stat --no-color --theme --config --version --help -b -U -h"
+  local flags="--approve --request-changes --base --context --exclude --no-untracked --untracked --staged --merge-base --since --diff-file --json --stat --no-color --theme --config --version --help -b -U -h"
 
   case "${prev}" in
     --theme)
@@ -19,7 +19,7 @@ _gitreview() {
       COMPREPLY=( $(compgen -f -- "${cur}") )
       return 0
       ;;
-    --context|-U|--since|--exclude)
+    --context|-U|--since|--exclude|--diff-file)
       return 0
       ;;
   esac
