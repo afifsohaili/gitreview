@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { formatJson, formatStat, formatVersion, HELP, parseArgs, readVersion, type Cli } from "../src/cli"
-import { ConfigError, loadConfig, resolveConfig } from "../src/config"
+import { ConfigError, DEFAULT_CONFIG, loadConfig, resolveConfig } from "../src/config"
 import type { DiffFile } from "../src/types"
 
 const parsed = (argv: string[]): Cli => {
@@ -302,26 +302,18 @@ describe("loadConfig", () => {
   })
 
   it("warns about an unknown key instead of throwing, and keeps the known ones", () => {
-    const path = writeConfig(JSON.stringify({ keymap: { j: "down" }, context: 4 }))
+    const path = writeConfig(JSON.stringify({ zoom: true, context: 4 }))
     const loaded = loadConfig(path)
     expect(loaded.values).toEqual({ context: 4 })
     expect(loaded.warnings).toHaveLength(1)
-    expect(loaded.warnings[0]).toContain("keymap")
+    expect(loaded.warnings[0]).toContain("zoom")
     expect(loaded.warnings[0]).toContain(path)
   })
 })
 
 describe("resolveConfig", () => {
   it("starts from the documented defaults", () => {
-    expect(resolveConfig(BASE_CLI, {})).toEqual({
-      context: 12,
-      pathspecs: [],
-      untracked: true,
-      staged: false,
-      mergeBase: false,
-      color: true,
-      theme: "dark",
-    })
+    expect(resolveConfig(BASE_CLI, {})).toEqual(DEFAULT_CONFIG)
   })
 
   it("lets the file override the defaults", () => {

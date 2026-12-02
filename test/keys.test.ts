@@ -1,0 +1,391 @@
+import { afterEach, describe, expect, it } from "bun:test"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { ConfigError, loadConfig, resolveConfig } from "../src/config"
+import { KEYMAP } from "../src/ui/keymap"
+import {
+  COUNTED_ACTIONS,
+  KeymapError,
+  applyCount,
+  defaultKeymap,
+  escapeAction,
+  formatKey,
+  loadKeymap,
+  parseKeymapFile,
+  resolveSequence,
+  type SequenceState,
+  type EscapeAction,
+} from "../src/ui/keys"
+
+const step = (state: SequenceState) => resolveSequence(defaultKeymap(), state)
+
+describe("defaultKeymap", () => {
+  it("covers every action in KEYMAP with its declared keys", () => {
+    const keymap = defaultKeymap()
+    expect(Object.keys(keymap)).toHaveLength(KEYMAP.length)
+    for (const entry of KEYMAP) expect(keymap[entry.action]).toEqual(entry.keys)
+  })
+
+  it("hands out copies, so a caller cannot mutate the next result", () => {
+    defaultKeymap()["move-down"].push("x")
+    expect(defaultKeymap()["move-down"]).toEqual(["j", "down"])
+  })
+})
+
+describe("loadKeymap", () => {
+  it("remaps one action and keeps every other default", () => {
+    const { keymap, warnings } = loadKeymap({ "move-down": ["n"] })
+    expect(keymap["move-down"]).toEqual(["n"])
+    expect(keymap["move-up"]).toEqual(["k", "up"])
+    expect(warnings).toEqual([])
+  })
+
+  it("reads the base keymap instead of KEYMAP when one is passed", () => {
+    const base = defaultKeymap()
+    base["move-down"] = ["x"]
+    const { keymap } = loadKeymap({}, base)
+    expect(keymap["move-down"]).toEqual(["x"])
+    keymap["move-down"].push("y")
+    expect(base["move-down"]).toEqual(["x"])
+  })
+
+  it("names both actions when one key is bound twice", () => {
+    let message = ""
+    try {
+      loadKeymap({ "move-up": ["j"] })
+    } catch (error) {
+      expect(error).toBeInstanceOf(KeymapError)
+      message = (error as Error).message
+    }
+    expect(message).toContain('"j"')
+    expect(message).toContain('"move-down"')
+    expect(message).toContain('"move-up"')
+  })
+
+  it("names both actions when two remapped actions share a new key", () => {
+    expect(() => loadKeymap({ "move-down": ["x"], "move-up": ["x"] })).toThrow(/move-down.*move-up|move-up.*move-down/)
+  })
+
+  it("rejects a duplicate inside one action", () => {
+    expect(() => loadKeymap({ "move-down": ["n", "n"] })).toThrow(/move-down/)
+    expect(() => loadKeymap({ "move-down": ["n", "n"] })).toThrow(/twice/)
+  })
+
+  it("warns about an unknown action and ignores it", () => {
+    const { keymap, warnings } = loadKeymap({ jump: ["ctrl+j"], "move-down": ["n"] })
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]).toContain("jump")
+    expect(warnings[0]).toContain("ignored")
+    expect(keymap["move-down"]).toEqual(["n"])
+    expect(Object.keys(keymap)).toHaveLength(KEYMAP.length)
+  })
+
+  it("rejects empty and blank key strings", () => {
+    expect(() => loadKeymap({ "move-down": [""] })).toThrow(KeymapError)
+    expect(() => loadKeymap({ "move-down": [""] })).toThrow(/move-down/)
+    expect(() => loadKeymap({ "move-down": ["   "] })).toThrow(/empty/)
+  })
+
+  it("rejects a key with whitespace inside", () => {
+    expect(() => loadKeymap({ "move-down": ["ctrl p"] })).toThrow(/ctrl p/)
+  })
+
+  it("rejects an action with no keys", () => {
+    expect(() => loadKeymap({ "move-down": [] })).toThrow(/move-down/)
+  })
+
+  it("rejects a value that is not a list of strings", () => {
+    expect(() => loadKeymap({ "move-down": "j" })).toThrow(/move-down/)
+    expect(() => loadKeymap({ "move-down": [1] })).toThrow(/move-down/)
+  })
+
+  it("rejects a root that is not an object", () => {
+    for (const value of [[], "j", null, 42]) {
+      expect(() => loadKeymap(value)).toThrow(KeymapError)
+    }
+  })
+
+  it("canonicalises case so a remap cannot sneak a duplicate in", () => {
+    const { keymap } = loadKeymap({ "move-down": ["CTRL+G"] })
+    expect(keymap["move-down"]).toEqual(["ctrl+g"])
+    expect(() => loadKeymap({ "move-down": ["CTRL+G"] })).not.toThrow()
+    expect(() => loadKeymap({ "move-down": ["CTRL+J"] })).toThrow(/move-down.*move-file-down|move-file-down.*move-down/)
+  })
+})
+
+describe("parseKeymapFile", () => {
+  const dirs: string[] = []
+  const tempFile = (body: string): string => {
+    const dir = mkdtempSync(join(tmpdir(), "gitreview-keys-"))
+    dirs.push(dir)
+    const path = join(dir, "keys.json")
+    writeFileSync(path, body)
+    return path
+  }
+
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+  })
+
+  it("reads a valid file and surfaces unknown actions as warnings", () => {
+    const path = tempFile(JSON.stringify({ jump: ["ctrl+j"], "move-down": ["n"] }))
+    const loaded = parseKeymapFile(path)
+    expect(loaded.error).toBeNull()
+    expect(loaded.path).toBe(path)
+    expect(loaded.keymap["move-down"]).toEqual(["n"])
+    expect(loaded.warnings).toHaveLength(1)
+    expect(loaded.warnings[0]).toContain("jump")
+  })
+
+  it("returns the default keymap and an error for malformed JSON", () => {
+    const path = tempFile("{ nope")
+    const loaded = parseKeymapFile(path)
+    expect(loaded.error).toContain(path)
+    expect(loaded.error).toContain("JSON")
+    expect(loaded.keymap["move-down"]).toEqual(["j", "down"])
+  })
+
+  it("returns the default keymap and an error for a missing file", () => {
+    const path = join(tmpdir(), "gitreview-keys-absent", "keys.json")
+    const loaded = parseKeymapFile(path)
+    expect(loaded.error).toContain(path)
+    expect(loaded.keymap["move-down"]).toEqual(["j", "down"])
+    expect(loaded.warnings).toEqual([])
+  })
+
+  it("never throws on a duplicate binding", () => {
+    const path = tempFile(JSON.stringify({ "move-up": ["j"] }))
+    const loaded = parseKeymapFile(path)
+    expect(loaded.error).toContain("move-down")
+    expect(loaded.error).toContain("move-up")
+    expect(loaded.keymap["move-up"]).toEqual(["k", "up"])
+  })
+})
+
+describe("resolveSequence", () => {
+  it("resolves a single key with no count", () => {
+    expect(step({ key: "j" })).toEqual({ action: "move-down", count: 1, pending: "", consumed: true })
+  })
+
+  it("multiplies 1j, 2j and 10j", () => {
+    expect(step({ key: "j", count: 1 }).count).toBe(1)
+    const two = step({ key: "2" })
+    expect(two).toEqual({ action: null, count: 2, pending: "", consumed: true })
+    expect(step({ key: "j", count: two.count }).count).toBe(2)
+
+    const ten = step({ key: "0", count: step({ key: "1" }).count })
+    expect(ten.count).toBe(10)
+    expect(step({ key: "j", count: ten.count })).toEqual({
+      action: "move-down",
+      count: 10,
+      pending: "",
+      consumed: true,
+    })
+  })
+
+  it("treats a bare 0 as scroll-start, not a count", () => {
+    expect(step({ key: "0" })).toEqual({ action: "scroll-start", count: 1, pending: "", consumed: true })
+  })
+
+  it("holds a prefix and finishes the sequence", () => {
+    expect(step({ key: "]" })).toEqual({ action: null, count: 0, pending: "]", consumed: true })
+    expect(step({ key: "f", pending: "]" })).toEqual({
+      action: "move-file-down",
+      count: 1,
+      pending: "",
+      consumed: true,
+    })
+  })
+
+  it("applies a count typed before a prefix to the final action", () => {
+    expect(step({ key: "g", count: 2 })).toEqual({ action: null, count: 2, pending: "g", consumed: true })
+    expect(step({ key: "g", pending: "g", count: 2 })).toEqual({
+      action: "top",
+      count: 2,
+      pending: "",
+      consumed: true,
+    })
+  })
+
+  it("still resolves gg without a count", () => {
+    expect(step({ key: "g", pending: "g" })).toEqual({ action: "top", count: 1, pending: "", consumed: true })
+  })
+
+  it("clears a pending prefix on an unknown key and consumes nothing", () => {
+    expect(step({ key: "x", pending: "g", count: 5 })).toEqual({
+      action: null,
+      count: 0,
+      pending: "",
+      consumed: false,
+    })
+    expect(step({ key: "j" })).toEqual({ action: "move-down", count: 1, pending: "", consumed: true })
+  })
+
+  it("clears a pending count on an unknown key", () => {
+    expect(step({ key: "Q", count: 9 })).toEqual({ action: null, count: 0, pending: "", consumed: false })
+  })
+})
+
+describe("applyCount", () => {
+  it("multiplies a base step by 1, 2 and 10", () => {
+    expect(applyCount(1, 1)).toBe(1)
+    expect(applyCount(1, 2)).toBe(2)
+    expect(applyCount(1, 10)).toBe(10)
+    expect(applyCount(12, 3)).toBe(36)
+  })
+
+  it("never returns a zero or negative step", () => {
+    expect(applyCount(1, 0)).toBe(1)
+    expect(applyCount(1, -4)).toBe(1)
+    expect(applyCount(1, Number.NaN)).toBe(1)
+    expect(applyCount(1, 2.7)).toBe(2)
+  })
+
+  it("counts only the three move actions", () => {
+    expect(COUNTED_ACTIONS.has("move-down")).toBe(true)
+    expect(COUNTED_ACTIONS.has("move-file-down")).toBe(true)
+    expect(COUNTED_ACTIONS.has("page-down")).toBe(true)
+    expect(COUNTED_ACTIONS.has("move-up")).toBe(false)
+    expect(COUNTED_ACTIONS.has("scroll-down")).toBe(false)
+    expect(COUNTED_ACTIONS.has("quit")).toBe(false)
+  })
+})
+
+describe("escapeAction", () => {
+  const closed = { searching: false, overlay: false, filtering: false, selecting: false, panel: false }
+
+  it("walks the ladder in the documented order", () => {
+    const expected: EscapeAction[] = [
+      "cancel-search",
+      "close-overlay",
+      "clear-filter",
+      "cancel-selection",
+      "close-panel",
+    ]
+    const fields = ["searching", "overlay", "filtering", "selecting", "panel"] as const
+    fields.forEach((field, index) => {
+      const context = { ...closed }
+      for (const open of fields.slice(index)) context[open] = true
+      expect(escapeAction(context)).toBe(expected[index])
+    })
+  })
+
+  it("returns none when nothing is open and never quits", () => {
+    const action = escapeAction(closed)
+    expect(action).toBe("none")
+    expect(["cancel-search", "close-overlay", "clear-filter", "cancel-selection", "close-panel", "none"]).toContain(action)
+  })
+
+  it("closes one layer per press", () => {
+    expect(escapeAction({ ...closed, searching: true, overlay: true })).toBe("cancel-search")
+    expect(escapeAction({ ...closed, overlay: true, filtering: true })).toBe("close-overlay")
+    expect(escapeAction({ ...closed, filtering: true, selecting: true })).toBe("clear-filter")
+    expect(escapeAction({ ...closed, selecting: true, panel: true })).toBe("cancel-selection")
+    expect(escapeAction({ ...closed, panel: true })).toBe("close-panel")
+  })
+})
+
+describe("formatKey", () => {
+  const table: [string, string][] = [
+    ["ctrl+p", "ctrl+p"],
+    ["CTRL+P", "ctrl+p"],
+    ["shift+tab", "shift+tab"],
+    ["space", "space"],
+    [" ", "space"],
+    ["down", "↓"],
+    ["up", "↑"],
+    ["left", "←"],
+    ["right", "→"],
+    ["pagedown", "pgdn"],
+    ["pageup", "pgup"],
+    ["escape", "esc"],
+    ["esc", "esc"],
+    ["enter", "enter"],
+    ["return", "enter"],
+    ["backspace", "bksp"],
+    ["tab", "tab"],
+    ["G", "G"],
+    ["gg", "gg"],
+    ["0", "0"],
+    ["/", "/"],
+    ["ctrl+c", "ctrl+c"],
+    ["meta+enter", "meta+enter"],
+    ["F13", "F13"],
+  ]
+
+  it("formats every key in the help table", () => {
+    for (const [input, output] of table) expect(formatKey(input)).toBe(output)
+  })
+
+  it("leaves an empty key empty", () => {
+    expect(formatKey("")).toBe("")
+  })
+})
+
+describe("config keymap", () => {
+  const dirs: string[] = []
+  const writeConfig = (body: string): string => {
+    const dir = mkdtempSync(join(tmpdir(), "gitreview-keyconf-"))
+    dirs.push(dir)
+    const path = join(dir, "config.json")
+    writeFileSync(path, body)
+    return path
+  }
+
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+  })
+
+  it("defaults counts to true and the keymap to KEYMAP", () => {
+    const resolved = resolveConfig({}, {})
+    expect(resolved.counts).toBe(true)
+    expect(resolved.keymap["move-down"]).toEqual(["j", "down"])
+  })
+
+  it("lets the file keymap win over the default for one action", () => {
+    const path = writeConfig(JSON.stringify({ keymap: { "move-down": ["n"] }, counts: false }))
+    const loaded = loadConfig(path)
+    expect(loaded.warnings).toEqual([])
+    expect(loaded.values.keymap).toEqual({ "move-down": ["n"] })
+    expect(loaded.values.counts).toBe(false)
+
+    const resolved = resolveConfig({}, loaded.values)
+    expect(resolved.keymap["move-down"]).toEqual(["n"])
+    expect(resolved.keymap["move-up"]).toEqual(["k", "up"])
+    expect(resolved.counts).toBe(false)
+  })
+
+  it("warns about an unknown action with the file path", () => {
+    const path = writeConfig(JSON.stringify({ keymap: { jump: ["ctrl+j"] } }))
+    const loaded = loadConfig(path)
+    expect(loaded.warnings).toHaveLength(1)
+    expect(loaded.warnings[0]).toContain(path)
+    expect(loaded.warnings[0]).toContain("jump")
+  })
+
+  it("rejects a duplicate key with both actions and the file path", () => {
+    const path = writeConfig(JSON.stringify({ keymap: { "move-up": ["j"] } }))
+    let message = ""
+    try {
+      loadConfig(path)
+    } catch (error) {
+      expect(error).toBeInstanceOf(ConfigError)
+      message = (error as Error).message
+    }
+    expect(message).toContain(path)
+    expect(message).toContain("move-down")
+    expect(message).toContain("move-up")
+  })
+
+  it("rejects a keymap that is not an object of lists", () => {
+    expect(() => loadConfig(writeConfig(JSON.stringify({ keymap: [] })))).toThrow(/keymap/)
+    expect(() => loadConfig(writeConfig(JSON.stringify({ keymap: { "move-down": "j" } })))).toThrow(/move-down/)
+  })
+
+  it("rejects counts that are not a boolean", () => {
+    const path = writeConfig(JSON.stringify({ counts: "yes" }))
+    expect(() => loadConfig(path)).toThrow(ConfigError)
+    expect(() => loadConfig(path)).toThrow(/counts/)
+  })
+})

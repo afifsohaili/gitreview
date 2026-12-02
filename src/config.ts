@@ -1,6 +1,7 @@
 import fs from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
+import { KeymapError, defaultKeymap, loadKeymap, type Keymap } from "./ui/keys"
 
 export type Theme = "dark" | "light"
 
@@ -15,6 +16,8 @@ export type ConfigFile = {
   since?: string
   color?: boolean
   theme?: Theme
+  keymap?: Record<string, string[]>
+  counts?: boolean
 }
 
 export type ResolvedConfig = {
@@ -27,6 +30,8 @@ export type ResolvedConfig = {
   since?: string
   color: boolean
   theme: Theme
+  keymap: Keymap
+  counts: boolean
 }
 
 /** The slice of parsed argv that can override a config file. */
@@ -63,6 +68,8 @@ export const DEFAULT_CONFIG: ResolvedConfig = {
   mergeBase: false,
   color: true,
   theme: "dark",
+  keymap: defaultKeymap(),
+  counts: true,
 }
 
 function defaultPath(): string {
@@ -106,6 +113,25 @@ function requireTheme(path: string, key: string, value: unknown): Theme {
   return value
 }
 
+function requireKeymap(
+  path: string,
+  key: string,
+  value: unknown,
+  warnings: string[],
+): Record<string, string[]> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw badValue(path, key, 'must be an object of action id to key list, like { "move-down": ["j"] }', value)
+  }
+  try {
+    const loaded = loadKeymap(value)
+    for (const warning of loaded.warnings) warnings.push(`config ${path}: ${warning}`)
+  } catch (error) {
+    if (error instanceof KeymapError) throw new ConfigError(`config ${path}: ${error.message}`)
+    throw error
+  }
+  return value as Record<string, string[]>
+}
+
 function readValues(path: string, data: Record<string, unknown>): { values: ConfigFile; warnings: string[] } {
   const values: ConfigFile = {}
   const warnings: string[] = []
@@ -137,6 +163,12 @@ function readValues(path: string, data: Record<string, unknown>): { values: Conf
         break
       case "theme":
         values.theme = requireTheme(path, key, value)
+        break
+      case "keymap":
+        values.keymap = requireKeymap(path, key, value, warnings)
+        break
+      case "counts":
+        values.counts = requireBoolean(path, key, value)
         break
       default:
         warnings.push(`config ${path}: unknown key "${key}" was ignored; update gitreview or remove it`)
@@ -186,6 +218,18 @@ function resolvePathspecs(cli: CliOverrides, file: ConfigFile): string[] {
   return DEFAULT_CONFIG.pathspecs
 }
 
+function resolveKeymap(file: ConfigFile): Keymap {
+  if (file.keymap === undefined) return defaultKeymap()
+  try {
+    return loadKeymap(file.keymap).keymap
+  } catch (error) {
+    if (error instanceof KeymapError) {
+      throw new ConfigError(`config "keymap" is invalid: ${error.message}`)
+    }
+    throw error
+  }
+}
+
 export function resolveConfig(cli: CliOverrides, file: ConfigFile): ResolvedConfig {
   const base = cli.base ?? file.base
   const since = cli.since ?? file.since
@@ -199,5 +243,7 @@ export function resolveConfig(cli: CliOverrides, file: ConfigFile): ResolvedConf
     ...(since !== undefined ? { since } : {}),
     color: cli.color ?? file.color ?? DEFAULT_CONFIG.color,
     theme: cli.theme ?? file.theme ?? DEFAULT_CONFIG.theme,
+    keymap: resolveKeymap(file),
+    counts: file.counts ?? DEFAULT_CONFIG.counts,
   }
 }
