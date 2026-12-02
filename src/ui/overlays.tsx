@@ -85,6 +85,8 @@ export function ComposerOverlay(props: {
   line: number
   draft: string
   treeWidth: number
+  severity: string
+  category: string
 }) {
   return (
     <box
@@ -97,7 +99,7 @@ export function ComposerOverlay(props: {
       borderStyle="single"
       borderColor={C.accent}
       backgroundColor={C.panel}
-      title={` comment ${props.path}:${props.line} `}
+      title={` comment ${props.path}:${props.line} · ${props.severity}/${props.category} `}
       flexDirection="column"
     >
       <text wrapMode="none">
@@ -106,7 +108,7 @@ export function ComposerOverlay(props: {
         <Span fg={C.accent}>▌</Span>
       </text>
       <text wrapMode="none" fg={C.dim}>
-        enter save · esc cancel · paste is literal
+        enter save · esc cancel · tab severity · shift+tab category · paste is literal
       </text>
     </box>
   )

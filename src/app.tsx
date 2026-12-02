@@ -6,7 +6,19 @@ import { watch } from "node:fs"
 import type { DiffFile, DiffLine } from "./types"
 import { STATUS_MARK } from "./patch"
 import { rankFiles } from "./fuzzy"
-import { buildPrompt, makeComment, reanchor, type Comment } from "./comments"
+import {
+  buildPrompt,
+  categoryLabel,
+  categoryOf,
+  makeComment,
+  nextCategory,
+  nextSeverity,
+  reanchor,
+  severityOf,
+  type Category,
+  type Comment,
+  type Severity,
+} from "./comments"
 import { buildTree, type TreeRow } from "./tree"
 import { applyNoiseFilter, applyPathFilter, applyReviewedFilter, compilePathFilter } from "./filter"
 import { loadDiff, type DiffOptions } from "./git"
@@ -32,6 +44,8 @@ export type AppProps = {
   initialFiles: DiffFile[]
   initialNote: string
   state: Persisted | null
+  noColor?: boolean
+  theme?: "dark" | "light"
 }
 
 export function App(props: AppProps) {
@@ -66,6 +80,8 @@ export function App(props: AppProps) {
 
   const [composer, setComposer] = createSignal<{ line: DiffLine } | null>(null)
   const [draft, setDraft] = createSignal("")
+  const [draftSeverity, setDraftSeverity] = createSignal<Severity>("minor")
+  const [draftCategory, setDraftCategory] = createSignal<Category>("question")
   const [goTo, setGoTo] = createSignal(false)
   const [goQuery, setGoQuery] = createSignal("")
   const [goCursor, setGoCursor] = createSignal(0)
@@ -215,6 +231,8 @@ export function App(props: AppProps) {
     const line = (rows()[index] as LineRow).line
     setCursor(index)
     setDraft("")
+    setDraftSeverity("minor")
+    setDraftCategory("question")
     setComposer({ line })
   }
 
@@ -228,10 +246,18 @@ export function App(props: AppProps) {
     if (!file) return
     setComments((list) => [
       ...list,
-      makeComment({ path: file.path, side: sideOf(target.line), line: numberOf(target.line), quote: target.line.text, note }),
+      makeComment({
+        path: file.path,
+        side: sideOf(target.line),
+        line: numberOf(target.line),
+        quote: target.line.text,
+        note,
+        severity: draftSeverity(),
+        category: draftCategory(),
+      }),
     ])
     persist()
-    setStatus("comment queued")
+    setStatus(`comment queued · ${draftSeverity()}/${draftCategory()}`)
   }
 
   const send = async (only?: Comment) => {
@@ -405,6 +431,11 @@ export function App(props: AppProps) {
       if (composer()) {
         if (name === "escape") return setComposer(null)
         if (name === "return") return saveComposer()
+        if (name === "tab") {
+          if (key.shift) setDraftCategory((value) => nextCategory(value))
+          else setDraftSeverity((value) => nextSeverity(value))
+          return
+        }
         if (name === "backspace") return setDraft((value) => value.slice(0, -1))
         if (name === "space") return setDraft((value) => value + " ")
         if (key.sequence && key.sequence.length === 1 && !key.ctrl && !key.meta) {
@@ -493,6 +524,25 @@ export function App(props: AppProps) {
         const target = currentComment()
         if (!target) return setStatus("cursor is not on a comment")
         return void send(target)
+      }
+      if (name === "a" || name === "A") {
+        const target = currentComment()
+        if (!target) return setStatus("cursor is not on a comment")
+        setComments((list) =>
+          list.map((comment) =>
+            comment.id === target.id
+              ? upper
+                ? { ...comment, category: nextCategory(categoryOf(comment)) }
+                : { ...comment, severity: nextSeverity(severityOf(comment)) }
+              : comment,
+          ),
+        )
+        persist()
+        return setStatus(
+          upper
+            ? `category ${categoryLabel(nextCategory(categoryOf(target)))}`
+            : `severity ${nextSeverity(severityOf(target))}`,
+        )
       }
       if (name === "o") return void openPicker()
       if (name === "r" || name === "R") {
@@ -645,7 +695,7 @@ export function App(props: AppProps) {
           when={error()}
           fallback={
             <text wrapMode="none" fg={C.dim}>
-              j/k · ctrl+j/k file · ctrl+p go to file · ctrl+f/b · h/l · gg/G · / filter · c · dd · s send · o · r · zo/zc · f · v · q
+              j/k · ctrl+j/k file · ctrl+p go · / filter · c comment · a/A severity · s send · o · r · f · v · q
             </text>
           }
         >
@@ -683,6 +733,8 @@ export function App(props: AppProps) {
           line={numberOf(composer()!.line)}
           draft={draft()}
           treeWidth={treeWidth()}
+          severity={draftSeverity()}
+          category={draftCategory()}
         />
       </Show>
 

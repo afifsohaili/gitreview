@@ -45,6 +45,9 @@ export async function main(argv: string[]): Promise<number> {
     context: config.context,
     pathspecs: config.pathspecs,
     untracked: config.untracked,
+    staged: config.staged,
+    mergeBase: config.mergeBase,
+    since: config.since,
   }
 
   const { files, note } = await loadDiff(options)

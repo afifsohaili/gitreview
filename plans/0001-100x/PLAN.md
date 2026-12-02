@@ -1,6 +1,6 @@
 # 0001 — gitreview 100x
 
-Status: in progress (wave 1 of 10)
+Status: in progress (wave 1 merged, wave 2 next)
 Owner: integration session
 Date: 2026-12-02
 
@@ -186,6 +186,12 @@ App owner: 47.
 5. Run an adversarial verifier on the merged wave: spec coverage, mutation checks on
    three tests (break the code, confirm red), and a behaviour read of `src/app.tsx`.
 6. Record divergences and commit SHAs in this file. Rebase the next worktrees on main.
+
+## Wave log
+
+| Wave | Commits | Tests | Divergences |
+|---|---|---|---|
+| 1 | `a01da86` taxonomy, `d557fd7` opencode, `ff2a1dc` perf, `0e05ea8` cli, `321c2b5` git | 73 → 190 | `--since` is `git rev-list -1 --before`; 3 retries = 4 attempts; `CommentBadge` shipped but `CommentView` paints the glyph inline; untracked timing 1.90 s → 0.42 s for 200 files |
 
 ## Definition of 100x
 

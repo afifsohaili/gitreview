@@ -6,6 +6,7 @@ import { sliceRuns, sliceText } from "../text"
 import { STATUS_MARK } from "../patch"
 import type { TreeRow } from "../tree"
 import { C, STATUS_COLOR } from "./theme"
+import { categoryLabel, categoryOf, severityColor, severityMark, severityOf } from "../comments"
 
 export type TreeDir = Extract<TreeRow, { kind: "dir" }>
 export type TreeFile = Extract<TreeRow, { kind: "file" }>
@@ -101,14 +102,17 @@ export function LineView(props: {
 export function CommentView(props: { comment: Comment; selected: boolean }) {
   const sent = props.comment.status === "sent"
   const detached = props.comment.status === "detached"
-  const colour = detached ? C.error : sent ? C.reviewed : C.comment
+  const colour = detached ? C.error : sent ? C.reviewed : severityColor(severityOf(props.comment))
   return (
     <text wrapMode="none" bg={props.selected ? C.selected : undefined}>
       <Span fg={C.dim}>{"      "}</Span>
       <Span fg={colour}>
-        {detached ? "✕ " : sent ? "✓ " : "● "}
+        {detached ? "✕ " : sent ? "✓ " : `${severityMark(severityOf(props.comment))} `}
         {props.comment.note}
         {detached ? "  (line gone)" : ""}
+      </Span>
+      <Span fg={C.dim}>
+        {detached || sent ? "" : `  ${categoryLabel(categoryOf(props.comment))}`}
       </Span>
     </text>
   )
