@@ -32,22 +32,33 @@ bun run bin/gitreview.ts origin/develop
 
 ## Keys
 
+Vim-shaped, because a review is read with the hands already on `j`/`k`.
+
 | Key | Does |
 |---|---|
-| `j` `k` / arrows | move one row |
-| `ctrl+d` `ctrl+u` / page keys | move a page |
+| `j` `k` / arrows | one row |
+| `ctrl+d` `ctrl+u` | half page down / up |
+| `ctrl+f` `ctrl+b` | half page down / up |
+| `PgDn` `PgUp` | full page |
+| `ctrl+e` `ctrl+y` | scroll one row, cursor stays |
+| `gg` / `G` | first / last row |
+| `h` `l` / arrows | scroll the code 4 columns left / right |
+| `0` | back to column 1 |
 | `J` `K` | next / previous file |
-| `h` `l` | collapse / expand the current file's directory |
-| `enter` | comment on the line under the cursor |
-| `s` | send every queued comment |
-| `S` | send the comment under the cursor |
-| `d` | delete the comment under the cursor |
+| `zo` `zc` `za` | open / close / toggle the current file's directory |
+| `c` or `enter` | comment on the line under the cursor |
+| `dd` | delete the comment under the cursor |
+| `s` / `S` | send every queued comment / send this one |
 | `o` | pick the opencode session that receives reviews |
 | `r` | mark the file reviewed, then move to the next |
 | `f` | hide noise (lockfiles, `*.md`, minified, snapshots) |
 | `R` | re-read the diff |
 | `w` | watch the repo and re-read after edits |
 | `q` | save and quit |
+
+Three rows of context stay around the cursor, as `scrolloff=3` does. The footer
+shows the cursor's row out of the file's rows (`28/62`), so a scroll is visible
+even when the diff is all additions.
 
 ## Sending
 
@@ -90,5 +101,5 @@ so `diff.mnemonicPrefix` cannot change the headers mid-review.
 
 - Unified view only. Split view doubles the width problem at 80 columns.
 - A queued comment cannot be edited; delete it and write it again.
-- Long lines are truncated, not wrapped, so one diff line stays one terminal row.
+- Long lines are truncated to one terminal row and read by scrolling with `h`/`l`.
 - The diff is read at start and on `R` or `w`; it is not recomputed per keystroke.

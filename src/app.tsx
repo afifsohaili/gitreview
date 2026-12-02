@@ -6,6 +6,7 @@ import { watch } from "node:fs"
 import type { DiffFile, DiffLine, FileStatus, Side } from "./types"
 import { STATUS_MARK } from "./patch"
 import { changeRuns, type Run } from "./highlight"
+import { sliceRuns, sliceText } from "./text"
 import { buildPrompt, makeComment, reanchor, type Comment } from "./comments"
 import { buildTree, type TreeRow } from "./tree"
 import { applyNoiseFilter } from "./filter"
@@ -93,10 +94,11 @@ function HunkView(props: { header: string }) {
   )
 }
 
-function LineView(props: { line: DiffLine; runs: Run[] | null; selected: boolean }) {
+function LineView(props: { line: DiffLine; runs: Run[] | null; selected: boolean; left: number; width: number }) {
   const line = props.line
   const background = line.kind === "add" ? C.addBg : line.kind === "del" ? C.delBg : undefined
   const changed = line.kind === "add" ? C.addChangedBg : C.delChangedBg
+  const runs = () => (props.runs ? sliceRuns(props.runs, props.left, props.width) : null)
   return (
     <text wrapMode="none" bg={props.selected ? C.selected : background}>
       <Span fg={C.dim}>
@@ -106,8 +108,8 @@ function LineView(props: { line: DiffLine; runs: Run[] | null; selected: boolean
       <Span fg={line.kind === "add" ? C.add : line.kind === "del" ? C.del : C.muted}>
         {line.kind === "add" ? "+" : line.kind === "del" ? "-" : " "}
       </Span>
-      <Show when={props.runs} fallback={<Span fg={C.text}>{line.text}</Span>}>
-        <For each={props.runs ?? []}>
+      <Show when={runs()} fallback={<Span fg={C.text}>{sliceText(line.text, props.left, props.width)}</Span>}>
+        <For each={runs() ?? []}>
           {(run) => (
             <Span fg={C.text} bg={run.changed ? changed : undefined}>
               {run.text}
@@ -153,6 +155,8 @@ export function App(props: AppProps) {
   const [currentPath, setCurrentPath] = createSignal(props.initialFiles[0]?.path ?? "")
   const [cursor, setCursor] = createSignal(0)
   const [top, setTop] = createSignal(0)
+  const [left, setLeft] = createSignal(0)
+  const [pending, setPending] = createSignal("")
   const [status, setStatus] = createSignal(props.initialNote)
   const [error, setError] = createSignal("")
 
@@ -169,10 +173,19 @@ export function App(props: AppProps) {
 
   const view = () => Math.max(4, dimensions().height - 6)
   const treeWidth = () => Math.min(42, Math.max(26, Math.floor(dimensions().width * 0.3)))
+  const contentWidth = () => Math.max(10, dimensions().width - treeWidth() - 4 - 9)
+  const half = () => Math.max(1, Math.floor(view() / 2))
 
   const files = createMemo(() => applyNoiseFilter(allFiles(), noise()))
   const tree = createMemo(() => buildTree(files(), collapsed()))
   const currentFile = createMemo(() => files().find((file) => file.path === currentPath()) ?? files()[0])
+  const maxLine = createMemo(() => {
+    const file = currentFile()
+    if (!file) return 0
+    let longest = 0
+    for (const hunk of file.hunks) for (const line of hunk.lines) longest = Math.max(longest, line.text.length)
+    return longest
+  })
   const queued = createMemo(() => comments().filter((comment) => comment.status === "queued"))
   const detached = createMemo(() => comments().filter((comment) => comment.status === "detached"))
 
@@ -231,8 +244,9 @@ export function App(props: AppProps) {
     if (rows().length === 0) return
     const next = Math.min(rows().length - 1, Math.max(0, cursor() + delta))
     setCursor(next)
-    if (next < top()) setTop(next)
-    if (next >= top() + view()) setTop(next - view() + 1)
+    const margin = Math.min(3, Math.floor((view() - 1) / 2))
+    if (next < top() + margin) setTop(Math.max(0, next - margin))
+    if (next > top() + view() - 1 - margin) setTop(Math.max(0, next - view() + 1 + margin))
   }
 
   const selectFile = (path: string) => {
@@ -240,6 +254,7 @@ export function App(props: AppProps) {
     setCurrentPath(path)
     setCursor(0)
     setTop(0)
+    setLeft(0)
   }
 
   const moveFile = (delta: number) => {
@@ -265,6 +280,40 @@ export function App(props: AppProps) {
     for (let index = cursor(); index < list.length; index++) if (list[index].kind === "line") return index
     for (let index = cursor(); index >= 0; index--) if (list[index].kind === "line") return index
     return -1
+  }
+
+  const scrollLeft = (delta: number) => {
+    const limit = Math.max(0, maxLine() - contentWidth() + 1)
+    setLeft((value) => Math.max(0, Math.min(limit, delta === -Infinity ? 0 : value + delta)))
+  }
+
+  const currentDir = () => {
+    const file = currentFile()?.path
+    return file && file.includes("/") ? file.slice(0, file.lastIndexOf("/")) : ""
+  }
+
+  const foldDir = (mode: "open" | "close" | "toggle") => {
+    const dir = currentDir()
+    if (!dir) return
+    setCollapsed((set) => {
+      const next = new Set(set)
+      if (mode === "open") next.delete(dir)
+      else if (mode === "close") next.add(dir)
+      else if (next.has(dir)) next.delete(dir)
+      else next.add(dir)
+      return next
+    })
+    persist()
+    setCursor(0)
+    setTop(0)
+  }
+
+  const deleteComment = () => {
+    const target = currentComment()
+    if (!target) return setStatus("cursor is not on a comment")
+    setComments((list) => list.filter((comment) => comment.id !== target.id))
+    persist()
+    setStatus("comment removed")
   }
 
   const openComposer = () => {
@@ -409,20 +458,44 @@ export function App(props: AppProps) {
       }
 
       if (key.ctrl && name === "c") return quit()
+
+      // Two-key prefixes, as in vim: gg, dd, zo/zc/za.
+      if (pending() === "g") {
+        setPending("")
+        if (name === "g" && !upper) return move(-rows().length)
+        return
+      }
+      if (pending() === "d") {
+        setPending("")
+        if (name === "d") return deleteComment()
+        return
+      }
+      if (pending() === "z") {
+        setPending("")
+        if (name === "o") return foldDir("open")
+        if (name === "c") return foldDir("close")
+        if (name === "a") return foldDir("toggle")
+        return
+      }
+
+      if (key.ctrl && (name === "f" || name === "d")) return move(half())
+      if (key.ctrl && (name === "b" || name === "u")) return move(-half())
+      if (key.ctrl && name === "e") return setTop((value) => Math.min(Math.max(0, rows().length - view()), value + 1))
+      if (key.ctrl && name === "y") return setTop((value) => Math.max(0, value - 1))
+      if (name === "pagedown") return move(view())
+      if (name === "pageup") return move(-view())
+
       if (name === "q") return quit()
       if (name === "j" || name === "down") return upper ? moveFile(1) : move(1)
       if (name === "k" || name === "up") return upper ? moveFile(-1) : move(-1)
-      if (name === "pagedown" || (key.ctrl && name === "d")) return move(view())
-      if (name === "pageup" || (key.ctrl && name === "u")) return move(-view())
-      if (name === "g" || name === "G") return move(upper ? rows().length : -rows().length)
-      if (name === "return") return openComposer()
-      if (name === "d") {
-        const target = currentComment()
-        if (!target) return setStatus("cursor is not on a comment")
-        setComments((list) => list.filter((comment) => comment.id !== target.id))
-        persist()
-        return setStatus("comment removed")
-      }
+      if (name === "g") return upper ? move(rows().length) : setPending("g")
+      if (name === "G") return move(rows().length)
+      if (name === "h" || name === "left") return scrollLeft(-4)
+      if (name === "l" || name === "right") return scrollLeft(4)
+      if (name === "0") return scrollLeft(-Infinity)
+      if (name === "z") return setPending("z")
+      if (name === "d") return setPending("d")
+      if (name === "c" || name === "return") return openComposer()
       if (name === "s" || name === "S") {
         if (!upper) return void send()
         const target = currentComment()
@@ -449,23 +522,8 @@ export function App(props: AppProps) {
         persist()
         setCursor(0)
         setTop(0)
+        setLeft(0)
         return setStatus(noise() ? "noise hidden" : "noise shown")
-      }
-      if (name === "h" || name === "l") {
-        const path = currentFile()?.path
-        if (!path || !path.includes("/")) return
-        const dir = path.slice(0, path.lastIndexOf("/"))
-        setCollapsed((set) => {
-          const next = new Set(set)
-          if (name === "l") next.delete(dir)
-          else if (next.has(dir)) next.delete(dir)
-          else next.add(dir)
-          return next
-        })
-        persist()
-        setCursor(0)
-        setTop(0)
-        return
       }
       if (name === "w") return toggleWatch()
     },
@@ -540,7 +598,13 @@ export function App(props: AppProps) {
               ) : row.kind === "comment" ? (
                 <CommentView comment={row.comment} selected={top() + index() === cursor()} />
               ) : (
-                <LineView line={row.line} runs={row.runs} selected={top() + index() === cursor()} />
+                <LineView
+                  line={row.line}
+                  runs={row.runs}
+                  selected={top() + index() === cursor()}
+                  left={left()}
+                  width={contentWidth()}
+                />
               )
             }
           </For>
@@ -553,7 +617,8 @@ export function App(props: AppProps) {
           <Span fg={session() ? C.text : C.muted}>{session() ? sessionLabel(session()!) : "none — press o"}</Span>
           <Span fg={C.muted}>
             {"   "}
-            {files().length} files · {queued().length} queued ·{" "}
+            {files().length} files · {Math.min(cursor() + 1, rows().length)}/{rows().length} ·{" "}
+            {queued().length} queued ·{" "}
             {detached().length} detached · {comments().filter((comment) => comment.status === "sent").length} sent
             {watching() ? " · watch" : ""}
             {noise() ? " · noise hidden" : ""}
@@ -563,8 +628,8 @@ export function App(props: AppProps) {
           when={error()}
           fallback={
             <text wrapMode="none" fg={C.dim}>
-              j/k line · J/K file · h/l dir · enter comment · s send queued · S send one · o session · r reviewed · f
-              noise · R reload · w watch · q quit
+              j/k · ctrl+f/b half · h/l scroll · gg/G · c comment · dd · s send · o session · r reviewed · zo/zc ·
+              f noise · R reload · q quit
             </text>
           }
         >
