@@ -80,6 +80,22 @@ export function estimateRowsBytes(rows: Row[]): number {
   return bytes
 }
 
+/** Estimated resident bytes for one cached word/char run pair. */
+export function estimatePairBytes(pair: [Run[], Run[]]): number {
+  return runBytes(pair[0]) + runBytes(pair[1])
+}
+
+export type RowBudget = { totalBytes: number; fileBytes: number; rowBytes: number }
+
+/** The part of a total budget that parsed files leave for rendered rows. */
+export function rowBudgetFor(files: DiffFile[], options: { totalBudgetBytes: number }): RowBudget {
+  const totalBytes = Number.isFinite(options.totalBudgetBytes)
+    ? Math.max(0, options.totalBudgetBytes)
+    : 0
+  const fileBytes = files.reduce((total, file) => total + estimateFileBytes(file), 0)
+  return { totalBytes, fileBytes, rowBytes: Math.max(0, totalBytes - fileBytes) }
+}
+
 export function memoryReport(input: MemoryReportInput): MemoryReport {
   const rowBytes = Math.max(0, input.rowBytes)
   const files = input.files.map((file) => ({ path: file.path, bytes: estimateFileBytes(file) }))
@@ -170,6 +186,14 @@ export function formatBytes(bytes: number): string {
 export function formatRatio(used: number, budget: number): string {
   if (!Number.isFinite(used) || !Number.isFinite(budget) || budget <= 0) return "n/a"
   return `${Math.round((used / budget) * 100)}%`
+}
+
+/** One status line: used, ratio, budget, row bytes, file count and any overage. */
+export function formatMemory(report: MemoryReport): string {
+  const files = `${report.files.length} file${report.files.length === 1 ? "" : "s"}`
+  const line = `memory ${formatBytes(report.totalBytes)} · ${formatRatio(report.totalBytes, report.budgetBytes)} of ${formatBytes(report.budgetBytes)} · rows ${formatBytes(report.rowBytes)} · ${files}`
+  if (!report.overBudget) return line
+  return `${line} · over by ${formatBytes(report.totalBytes - report.budgetBytes)}`
 }
 
 function checkedCapacity(capacity: number, name: string): number {

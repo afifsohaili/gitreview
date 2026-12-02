@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test"
 import { CHAR_DIFF_CAP, changeRuns, charRuns } from "../src/highlight"
 import {
+  DEFAULT_ROW_BUDGET_BYTES,
+  MIN_ROW_BUDGET_BYTES,
   commentIndex,
   createRowCache,
   maxLineWidth,
@@ -9,6 +11,7 @@ import {
   rowsForFile,
   sideOf,
 } from "../src/review/model"
+import { estimateRowsBytes } from "../src/review/memory"
 import type { Comment } from "../src/comments"
 import type { DiffFile } from "../src/types"
 
@@ -119,6 +122,29 @@ function pairFile(before: string, after: string): DiffFile {
           { kind: "del", text: before, oldNo: 1, newNo: null },
           { kind: "add", text: after, oldNo: null, newNo: 1 },
         ],
+      },
+    ],
+  }
+}
+
+function bigFile(path: string, lines = 6000): DiffFile {
+  return {
+    ...file,
+    path,
+    oldPath: path,
+    additions: 0,
+    deletions: 0,
+    hunks: [
+      {
+        header: `@@ -1,${lines} +1,${lines} @@`,
+        oldStart: 1,
+        newStart: 1,
+        lines: Array.from({ length: lines }, (_value, index) => ({
+          kind: "context" as const,
+          text: `value${index}`,
+          oldNo: index + 1,
+          newNo: index + 1,
+        })),
       },
     ],
   }
@@ -243,14 +269,15 @@ describe("createRowCache", () => {
     expect(cache.maxLineWidth(undefined)).toBe(0)
   })
 
-  test("the cache stays bounded and clear empties it", () => {
+  test("the cache stays bounded by bytes and clear empties it", () => {
     const cache = createRowCache()
 
     for (let index = 0; index < 300; index++) {
       cache.rowsForFile({ ...file, path: `src/f${index}.ts` }, [])
     }
-    expect(cache.stats().rows).toBeGreaterThan(0)
-    expect(cache.stats().rows).toBeLessThanOrEqual(256)
+    expect(cache.stats().rows).toBe(300)
+    expect(cache.stats().rowsBytes).toBeGreaterThan(0)
+    expect(cache.stats().rowsBytes).toBeLessThan(DEFAULT_ROW_BUDGET_BYTES)
 
     const lines = Array.from({ length: 10001 }, (_value, index) =>
       index % 2 === 0
@@ -263,9 +290,93 @@ describe("createRowCache", () => {
     )
     expect(cache.stats().pairs).toBeGreaterThan(0)
     expect(cache.stats().pairs).toBeLessThanOrEqual(4000)
+    expect(cache.stats().pairsBytes).toBeGreaterThan(0)
 
     cache.clear()
-    expect(cache.stats()).toEqual({ rows: 0, pairs: 0 })
+    expect(cache.stats()).toEqual({ rows: 0, pairs: 0, rowsBytes: 0, pairsBytes: 0 })
+  })
+
+  test("a custom pair limit bounds the pair cache", () => {
+    const cache = createRowCache({ pairLimit: 2 })
+    cache.rowsForFile(pairFile("one", "two"), [])
+    cache.rowsForFile(pairFile("three", "four"), [])
+    cache.rowsForFile(pairFile("five", "six"), [])
+    expect(cache.stats().pairs).toBe(2)
+  })
+})
+
+describe("budgeted row cache", () => {
+  const files = ["a", "b", "c", "d", "e", "f"].map((name) => bigFile(`src/${name}.ts`))
+
+  test("a tiny budget evicts by bytes", () => {
+    const cache = createRowCache({ rowBudgetBytes: MIN_ROW_BUDGET_BYTES })
+    for (const item of files) cache.rowsForFile(item, [])
+    const stats = cache.stats()
+    expect(stats.rows).toBeGreaterThan(0)
+    expect(stats.rows).toBeLessThan(files.length)
+    expect(stats.rowsBytes).toBeLessThanOrEqual(MIN_ROW_BUDGET_BYTES)
+  })
+
+  test("evicts the least recently used entry and keeps the touched one", () => {
+    const cache = createRowCache({ rowBudgetBytes: MIN_ROW_BUDGET_BYTES })
+    const first = cache.rowsForFile(files[0], [])
+    cache.rowsForFile(files[1], [])
+    expect(cache.stats().rows).toBe(2)
+    expect(cache.rowsForFile(files[0], [])).toBe(first)
+    cache.rowsForFile(files[2], [])
+    expect(cache.stats().rows).toBe(2)
+    expect(cache.rowsForFile(files[0], [])).toBe(first)
+  })
+
+  test("evictExcept keeps the current file and drops the rest", () => {
+    const cache = createRowCache()
+    const first = cache.rowsForFile(file, [])
+    const other = cache.rowsForFile(pairFile("one", "two"), [])
+    const bytes = cache.stats().rowsBytes
+    expect(cache.stats().rows).toBe(2)
+    cache.evictExcept(["src/a.ts"])
+    expect(cache.stats().rows).toBe(1)
+    expect(cache.stats().rowsBytes).toBe(estimateRowsBytes(first))
+    expect(cache.stats().rowsBytes).toBeLessThan(bytes)
+    expect(cache.rowsForFile(file, [])).toBe(first)
+    expect(cache.rowsForFile(pairFile("one", "two"), [])).not.toBe(other)
+  })
+
+  test("stats reports the estimated bytes of rows and pairs", () => {
+    const cache = createRowCache()
+    const rows = cache.rowsForFile(file, [])
+    const stats = cache.stats()
+    expect(stats.rows).toBe(1)
+    expect(stats.rowsBytes).toBe(estimateRowsBytes(rows))
+    expect(stats.pairs).toBe(1)
+    expect(stats.pairsBytes).toBeGreaterThan(0)
+  })
+
+  test("setBudget clamps to one megabyte and evicts immediately", () => {
+    const cache = createRowCache()
+    expect(cache.setBudget(1024)).toBe(MIN_ROW_BUDGET_BYTES)
+    expect(cache.setBudget(Number.NaN)).toBe(MIN_ROW_BUDGET_BYTES)
+    expect(cache.setBudget(Number.POSITIVE_INFINITY)).toBe(MIN_ROW_BUDGET_BYTES)
+    expect(cache.setBudget(8 * 1024 * 1024)).toBe(8 * 1024 * 1024)
+
+    const first = cache.rowsForFile(files[0], [])
+    const second = cache.rowsForFile(files[1], [])
+    cache.rowsForFile(files[2], [])
+    expect(cache.stats().rows).toBe(3)
+    cache.setBudget(1024)
+    expect(cache.stats().rows).toBe(2)
+    expect(cache.stats().rowsBytes).toBeLessThanOrEqual(MIN_ROW_BUDGET_BYTES)
+    expect(cache.rowsForFile(files[1], [])).toBe(second)
+    expect(cache.rowsForFile(files[0], [])).not.toBe(first)
+  })
+
+  test("ten thousand inserts stay under the budget", () => {
+    const cache = createRowCache({ rowBudgetBytes: MIN_ROW_BUDGET_BYTES })
+    for (let index = 0; index < 10_000; index++) {
+      cache.rowsForFile(bigFile(`src/f${index}.ts`, 100), [])
+    }
+    expect(cache.stats().rows).toBeLessThan(10_000)
+    expect(cache.stats().rowsBytes).toBeLessThanOrEqual(MIN_ROW_BUDGET_BYTES)
   })
 })
 

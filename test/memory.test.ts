@@ -7,9 +7,11 @@ import {
   estimateFileBytes,
   estimateRowsBytes,
   formatBytes,
+  formatMemory,
   formatRatio,
   memoryReport,
   planUnload,
+  rowBudgetFor,
   shouldUnload,
   unloadReason,
 } from "../src/review/memory"
@@ -300,6 +302,68 @@ describe("formatRatio", () => {
   test("non-finite inputs have no ratio", () => {
     expect(formatRatio(Number.NaN, 100)).toBe("n/a")
     expect(formatRatio(10, Number.POSITIVE_INFINITY)).toBe("n/a")
+  })
+})
+
+describe("rowBudgetFor", () => {
+  test("splits the total between parsed files and rows", () => {
+    const first = diffFile("src/a.ts", [[add("one"), add("two")]])
+    const second = diffFile("src/b.ts", [[add("three")]])
+    const fileBytes = estimateFileBytes(first) + estimateFileBytes(second)
+    const split = rowBudgetFor([first, second], { totalBudgetBytes: 1_000_000 })
+    expect(split.totalBytes).toBe(1_000_000)
+    expect(split.fileBytes).toBe(fileBytes)
+    expect(split.rowBytes).toBe(1_000_000 - fileBytes)
+  })
+
+  test("files over the total leave zero rows rather than a negative budget", () => {
+    const file = diffFile("src/a.ts", [[add("x")]])
+    const split = rowBudgetFor([file], { totalBudgetBytes: 1 })
+    expect(split.rowBytes).toBe(0)
+  })
+
+  test("no files gives rows the whole budget", () => {
+    expect(rowBudgetFor([], { totalBudgetBytes: 4096 })).toEqual({
+      totalBytes: 4096,
+      fileBytes: 0,
+      rowBytes: 4096,
+    })
+  })
+
+  test("a negative or non-finite total is zero", () => {
+    expect(rowBudgetFor([], { totalBudgetBytes: -10 }).rowBytes).toBe(0)
+    expect(rowBudgetFor([], { totalBudgetBytes: Number.POSITIVE_INFINITY }).rowBytes).toBe(0)
+  })
+})
+
+describe("formatMemory", () => {
+  test("one line shows used, ratio, budget and rows", () => {
+    const report = memoryReport({
+      files: [diffFile("a.ts")],
+      rowBytes: 1024,
+      budgetBytes: 4096,
+    })
+    expect(formatMemory(report)).toBe("memory 1.1 KB · 29% of 4.0 KB · rows 1.0 KB · 1 file")
+  })
+
+  test("an over-budget report ends with the overage", () => {
+    const report = memoryReport({
+      files: [diffFile("a.ts")],
+      rowBytes: 120 * 1024 * 1024,
+      budgetBytes: 96 * 1024 * 1024,
+    })
+    expect(formatMemory(report)).toBe(
+      "memory 120.0 MB · 125% of 96.0 MB · rows 120.0 MB · 1 file · over by 24.0 MB",
+    )
+  })
+
+  test("plural files and no rows", () => {
+    const report = memoryReport({
+      files: [diffFile("a.ts"), diffFile("b.ts")],
+      rowBytes: 0,
+      budgetBytes: 96 * 1024 * 1024,
+    })
+    expect(formatMemory(report)).toBe("memory 288 B · 0% of 96.0 MB · rows 0 B · 2 files")
   })
 })
 
