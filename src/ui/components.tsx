@@ -39,10 +39,11 @@ export type TreeFile = Extract<TreeRow, { kind: "file" }>
 
 /** In @opentui/solid 0.3.1 a span reads colours from `style`, not from `fg`/`bg` props. */
 export const Span = (props: any) => {
-  const { fg, bg, attributes, style, children, ...rest } = props
+  const { fg, bg, attributes, style, children: _children, ...rest } = props
+  const spanStyle = () => ({ fg: props.fg, bg: props.bg, attributes: props.attributes, ...props.style })
   return (
-    <span {...rest} style={{ fg, bg, attributes, ...style }}>
-      {children}
+    <span {...rest} style={spanStyle()}>
+      {props.children}
     </span>
   )
 }

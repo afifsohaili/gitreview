@@ -62,7 +62,8 @@ import {
   rankCommands,
   type Command,
 } from "./ui/palette"
-import { exportFileName, toJson, toMarkdown } from "./export"
+import { exportFileName, toGithubReview, toJson, toMarkdown } from "./export"
+import { submitReview } from "./github"
 import { limitFiles } from "./diff"
 import { SideBySideView, columnWidths, splitRows as splitViewRows } from "./ui/view"
 import { mouseHandler, type MouseView } from "./ui/mouse"
@@ -76,6 +77,8 @@ export type AppProps = {
   state: Persisted | null
   noColor?: boolean
   theme?: "dark" | "light"
+  pr?: string
+  prEvent?: "COMMENT" | "APPROVE" | "REQUEST_CHANGES"
 }
 
 export function App(props: AppProps) {
@@ -139,6 +142,7 @@ export function App(props: AppProps) {
   const [paletteOpen, setPaletteOpen] = createSignal(false)
   const [paletteQuery, setPaletteQuery] = createSignal("")
   const [paletteCursor, setPaletteCursor] = createSignal(0)
+  const [count, setCount] = createSignal(0)
   const [split, setSplit] = createSignal(false)
   const [wrap, setWrap] = createSignal(false)
   const [dragAnchor, setDragAnchor] = createSignal<number | null>(null)
@@ -150,6 +154,11 @@ export function App(props: AppProps) {
   const treeWidth = () => Math.min(42, Math.max(26, Math.floor(dimensions().width * 0.3)))
   const contentWidth = () => Math.max(10, dimensions().width - treeWidth() - 4 - 9)
   const half = () => Math.max(1, Math.floor(view() / 2))
+  const takeCount = () => {
+    const value = Math.max(1, count())
+    setCount(0)
+    return value
+  }
 
   const filterSource = () => (filtering() ? filterDraft() : pathFilter())
   const filterInvalid = () => filterSource().length > 0 && compilePathFilter(filterSource()) === null
@@ -214,6 +223,20 @@ export function App(props: AppProps) {
     if (advanceTo && advanceTo !== file.path) selectFile(advanceTo)
   }
 
+  const submitGithub = async () => {
+    if (!props.pr) return setStatus("start with gitreview pr <n> to submit a review")
+    const review = toGithubReview(comments(), { base: props.base, fileCount: files().length })
+    try {
+      const result = await submitReview(
+        { ref: props.pr, body: review.body, event: props.prEvent ?? "COMMENT", comments: review.comments },
+        props.repo,
+      )
+      setStatus(`submitted ${result.url}`)
+    } catch (caught) {
+      setError((caught as Error).message)
+    }
+  }
+
   const COMMANDS: Command[] = [
     { id: "budget", label: "toggle review budget", keys: "t" },
     { id: "checklist", label: "toggle review checklist", keys: "ctrl+x" },
@@ -230,6 +253,7 @@ export function App(props: AppProps) {
     { id: "export", label: "export review as markdown", keys: "E" },
     { id: "export-json", label: "export review as JSON", keys: "E" },
     { id: "help", label: "show every key", keys: "?" },
+    { id: "github", label: "submit review to GitHub", keys: "ctrl+g" },
     { id: "quit", label: "save and quit", keys: "q" },
   ]
   const helpList = createMemo(() => filterHelp(helpEntries(), helpQuery()))
@@ -295,6 +319,9 @@ export function App(props: AppProps) {
         return
       case "export-json":
         void exportReview("json")
+        return
+      case "github":
+        void submitGithub()
         return
       case "help":
         return setHelpOpen(true)
@@ -896,6 +923,11 @@ export function App(props: AppProps) {
 
       if (key.ctrl && name === "c") return quit()
 
+      if (!key.ctrl && !key.meta && /^[1-9]$/.test(name)) {
+        setCount((value) => Math.min(999, value * 10 + Number(name)))
+        return
+      }
+
       if (selecting() !== null) {
         if (name === "escape" || ((name === "v" || name === "V") && upper)) return cancelSelection()
         if (name === "j" || name === "down") return move(1)
@@ -937,20 +969,20 @@ export function App(props: AppProps) {
         return
       }
 
-      if (key.ctrl && (name === "n" || name === "j")) return moveFile(1)
+      if (key.ctrl && (name === "n" || name === "j")) return moveFile(takeCount())
       if (key.ctrl && name === "p") {
         setGoTo(true)
         setGoQuery("")
         setGoCursor(0)
         return
       }
-      if (key.ctrl && name === "k") return moveFile(-1)
-      if (key.ctrl && (name === "f" || name === "d")) return move(half())
-      if (key.ctrl && (name === "b" || name === "u")) return move(-half())
+      if (key.ctrl && name === "k") return moveFile(-takeCount())
+      if (key.ctrl && (name === "f" || name === "d")) return move(half() * takeCount())
+      if (key.ctrl && (name === "b" || name === "u")) return move(-half() * takeCount())
       if (key.ctrl && name === "e") return setTop((value) => Math.min(Math.max(0, rows().length - view()), value + 1))
       if (key.ctrl && name === "y") return setTop((value) => Math.max(0, value - 1))
-      if (name === "pagedown") return move(view())
-      if (name === "pageup") return move(-view())
+      if (name === "pagedown") return move(view() * takeCount())
+      if (name === "pageup") return move(-view() * takeCount())
 
       if (name === "slash" || key.sequence === "/") {
         setFiltering(true)
@@ -964,8 +996,8 @@ export function App(props: AppProps) {
       }
       if (name === "n" || name === "N") return stepMatch(upper ? -1 : 1)
       if (name === "q") return quit()
-      if (name === "j" || name === "down") return upper ? moveFile(1) : move(1)
-      if (name === "k" || name === "up") return upper ? moveFile(-1) : move(-1)
+      if (name === "j" || name === "down") return upper ? moveFile(takeCount()) : move(takeCount())
+      if (name === "k" || name === "up") return upper ? moveFile(-takeCount()) : move(-takeCount())
       if (name === "g") return upper ? move(rows().length) : setPending("g")
       if (name === "G") return move(rows().length)
       if (name === "h" && upper) {

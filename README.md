@@ -130,6 +130,10 @@ opens the same list as a searchable overlay; `:` opens the command palette.
 | `return` | run the highlighted item | system |
 | `escape` | close without running | system |
 | `ctrl+u` | clear the input | system |
+| `ctrl+s` | toggle side-by-side | view |
+| `W` | toggle line wrapping | view |
+| `E` | export review as markdown | review |
+| `ctrl+g` | submit review to GitHub | review |
 <!-- KEYMAP:END -->
 
 Uppercase is a different action: `s` sends everything queued, `S` sends one;

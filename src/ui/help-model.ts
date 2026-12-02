@@ -43,6 +43,10 @@ export const EXTRA_ACTIONS: ExtraAction[] = [
   { id: "confirm", keys: ["return"], label: "run the highlighted item", group: "system" },
   { id: "dismiss", keys: ["escape"], label: "close without running", group: "system" },
   { id: "clear-input", keys: ["ctrl+u"], label: "clear the input", group: "system" },
+  { id: "split", keys: ["ctrl+s"], label: "toggle side-by-side", group: "view" },
+  { id: "wrap", keys: ["W"], label: "toggle line wrapping", group: "view" },
+  { id: "export", keys: ["E"], label: "export review as markdown", group: "review" },
+  { id: "github", keys: ["ctrl+g"], label: "submit review to GitHub", group: "review" },
 ]
 
 const GROUP_OF: Record<ActionId, HelpGroup> = {

@@ -54,6 +54,23 @@ screen | grep -qE 'files · [0-9]+/[0-9]+' || fail "G broke the footer"
 send g g
 expect "files ·" "gg returns to the first row"
 
+pos() { screen | grep -oE 'files · [0-9]+/[0-9]+' | head -1 | sed -E 's|files · ([0-9]+)/.*|\1|'; }
+start=$(pos)
+send 5 j
+five=$(pos)
+[ $((five - start)) -eq 5 ] || fail "5j moved $((five - start)) rows, expected 5"
+echo "ok: 5j moves by a count"
+
+send ctrl+s
+expect "side by side" "ctrl+s splits the diff"
+send ctrl+s
+expect "unified" "ctrl+s returns to unified"
+
+send W
+expect "wrap on" "W turns wrapping on"
+send W
+expect "wrap off" "W turns wrapping off"
+
 send ctrl+p
 expect "go to file" "ctrl+p opens the file picker"
 send escape
