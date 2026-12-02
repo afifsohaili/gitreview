@@ -1,3 +1,6 @@
+import type { BinaryDescription } from "./binary"
+import type { SubmoduleInfo } from "./submodule"
+
 export type LineKind = "context" | "add" | "del"
 export type Side = "new" | "old"
 
@@ -17,6 +20,12 @@ export type Hunk = {
 
 export type FileStatus = "added" | "deleted" | "modified" | "renamed" | "binary"
 
+export type DiffMeta = {
+  note?: string
+  binary?: BinaryDescription
+  submodule?: SubmoduleInfo
+}
+
 export type DiffFile = {
   path: string
   oldPath: string
@@ -25,6 +34,7 @@ export type DiffFile = {
   deletions: number
   hunks: Hunk[]
   binary: boolean
+  meta?: DiffMeta
 }
 
 /** One rendered row of a file's diff: a hunk header, a diff line, or a comment. */

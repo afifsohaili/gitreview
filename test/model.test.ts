@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test"
-import { changeRuns } from "../src/highlight"
+import { CHAR_DIFF_CAP, changeRuns, charRuns } from "../src/highlight"
 import {
   commentIndex,
   createRowCache,
   maxLineWidth,
+  movedLineKeys,
   numberOf,
   rowsForFile,
   sideOf,
@@ -177,7 +178,7 @@ describe("createRowCache", () => {
     expect(cache.rowsForFile(file, [comment({ path: "src/other.ts" })])).toBe(first)
   })
 
-  test("word runs match uncached changeRuns for a table of pairs", () => {
+  test("runs match the chosen run function for a table of pairs", () => {
     const cache = createRowCache()
     const pairs: [string, string][] = [
       ["", ""],
@@ -196,10 +197,42 @@ describe("createRowCache", () => {
       const rows = cache.rowsForFile(pairFile(before, after), [])
       const del = rows.find((row) => row.kind === "line" && row.line.kind === "del")
       const add = rows.find((row) => row.kind === "line" && row.line.kind === "add")
-      const [expectedDel, expectedAdd] = changeRuns(before, after)
+      const [expectedDel, expectedAdd] =
+        before.length <= CHAR_DIFF_CAP && after.length <= CHAR_DIFF_CAP
+          ? charRuns(before, after)
+          : changeRuns(before, after)
       expect(del?.kind === "line" ? del.runs : null).toEqual(expectedDel)
       expect(add?.kind === "line" ? add.runs : null).toEqual(expectedAdd)
     }
+  })
+
+  test("chooses char runs for a pair at the cap", () => {
+    const cache = createRowCache()
+    const before = `${"x".repeat(CHAR_DIFF_CAP - 1)}a`
+    const after = `${"x".repeat(CHAR_DIFF_CAP - 1)}b`
+    const rows = cache.rowsForFile(pairFile(before, after), [])
+    const del = rows.find((row) => row.kind === "line" && row.line.kind === "del")
+    const add = rows.find((row) => row.kind === "line" && row.line.kind === "add")
+    const changed = (runs: { text: string; changed: boolean }[] | null): string =>
+      (runs ?? []).filter((run) => run.changed).map((run) => run.text).join("")
+
+    expect(changed(del?.kind === "line" ? del.runs : null)).toBe("a")
+    expect(changed(add?.kind === "line" ? add.runs : null)).toBe("b")
+  })
+
+  test("uses word runs for a pair one character over the cap", () => {
+    const cache = createRowCache()
+    const before = `${"x".repeat(CHAR_DIFF_CAP)}a`
+    const after = `${"x".repeat(CHAR_DIFF_CAP)}b`
+    const rows = cache.rowsForFile(pairFile(before, after), [])
+    const del = rows.find((row) => row.kind === "line" && row.line.kind === "del")
+    const add = rows.find((row) => row.kind === "line" && row.line.kind === "add")
+    const [expectedDel, expectedAdd] = changeRuns(before, after)
+
+    expect(del?.kind === "line" ? del.runs : null).toEqual(expectedDel)
+    expect(add?.kind === "line" ? add.runs : null).toEqual(expectedAdd)
+    expect(expectedDel.every((run) => run.changed)).toBe(true)
+    expect(expectedAdd.every((run) => run.changed)).toBe(true)
   })
 
   test("maxLineWidth is recomputed when the file is replaced", () => {
@@ -233,6 +266,62 @@ describe("createRowCache", () => {
 
     cache.clear()
     expect(cache.stats()).toEqual({ rows: 0, pairs: 0 })
+  })
+})
+
+describe("movedLineKeys", () => {
+  const moveFile = (): DiffFile => ({
+    ...file,
+    path: "src/move.ts",
+    hunks: [
+      {
+        header: "@@ -1,2 +1,1 @@",
+        oldStart: 1,
+        newStart: 1,
+        lines: [
+          { kind: "del", text: "moved line", oldNo: 2, newNo: null },
+          { kind: "context", text: "kept", oldNo: 3, newNo: 1 },
+        ],
+      },
+      {
+        header: "@@ -10,1 +9,2 @@",
+        oldStart: 10,
+        newStart: 9,
+        lines: [
+          { kind: "add", text: "moved line", oldNo: null, newNo: 10 },
+          { kind: "add", text: "fresh", oldNo: null, newNo: 11 },
+        ],
+      },
+    ],
+  })
+
+  test("maps a moved addition to the deleted line and back", () => {
+    const keys = movedLineKeys(moveFile())
+    expect([...keys.added]).toEqual([[10, 2]])
+    expect([...keys.deleted]).toEqual([[2, 10]])
+  })
+
+  test("returns empty maps for no file", () => {
+    const keys = movedLineKeys(undefined)
+    expect(keys.added.size).toBe(0)
+    expect(keys.deleted.size).toBe(0)
+  })
+
+  test("caches the keys per file", () => {
+    const cache = createRowCache()
+    const moved = moveFile()
+    const first = cache.movedLineKeys(moved)
+    expect(cache.movedLineKeys(moved)).toBe(first)
+    expect([...first.added]).toEqual([[10, 2]])
+  })
+
+  test("reads the file without mutating it", () => {
+    const moved = moveFile()
+    const before = JSON.stringify(moved)
+    rowsForFile(moved, [])
+    movedLineKeys(moved)
+    createRowCache().movedLineKeys(moved)
+    expect(JSON.stringify(moved)).toBe(before)
   })
 })
 

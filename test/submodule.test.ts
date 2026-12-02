@@ -259,6 +259,11 @@ describe("describeSubmodule", () => {
     })
     expect(line).toBe("other/lib abc123 \u2192 0000000 (0 commits)")
   })
+
+  it("omits the count when no range was read", () => {
+    const line = describeSubmodule({ path: "vendor/lib", oldSha: OLD, newSha: NEW })
+    expect(line).toBe("vendor/lib b1772fe \u2192 7e0ffba")
+  })
 })
 
 describe("readSubmoduleRange", () => {
