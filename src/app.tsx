@@ -33,8 +33,18 @@ const C = {
   panel: "#11151a",
 }
 
-/** Span props are missing from @opentui/solid 0.3.1's types; this is the one place that is cast. */
-const Span = (props: any) => <span {...props} />
+/**
+ * In @opentui/solid 0.3.1 a span reads colours from `style`, not from `fg`/`bg`
+ * props, and its types omit both — so every coloured run goes through here.
+ */
+const Span = (props: any) => {
+  const { fg, bg, attributes, style, children, ...rest } = props
+  return (
+    <span {...rest} style={{ fg, bg, attributes, ...style }}>
+      {children}
+    </span>
+  )
+}
 
 type TreeDir = Extract<TreeRow, { kind: "dir" }>
 type TreeFile = Extract<TreeRow, { kind: "file" }>
