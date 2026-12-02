@@ -224,6 +224,12 @@ type_text "theme light"
 send return
 expect "theme light" ":theme light applies the palette"
 
+send g
+send h
+expect "history ·" "g h opens the file history overlay"
+expect "enter read the commit" "the history overlay lists its keys"
+send escape
+
 send q
 for _ in 1 2 3 4 5 6 7 8 9 10; do
   sleep 0.2
