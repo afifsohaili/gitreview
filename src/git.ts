@@ -290,6 +290,86 @@ async function describeBinaries(
 }
 
 /**
+ * The tracked diff argv. `loadDiff`, `diffStream` and the tests share it so the
+ * streamed reload can never drift from the initial frame.
+ */
+export function diffArgs(opts: DiffOptions, base: string): string[] {
+  const paths = opts.pathspecs.length > 0 ? ["--", ...opts.pathspecs] : []
+  const args = ["diff", "-M", "--src-prefix=a/", "--dst-prefix=b/", `--unified=${opts.context}`]
+  if (opts.staged) args.push("--cached")
+  args.push(base, ...paths)
+  return args
+}
+
+export type DiffSpawn = (args: string[], cwd: string) => ReadableStream<Uint8Array>
+
+const spawnDiff: DiffSpawn = (args, cwd) => {
+  const proc = Bun.spawn(["git", ...args], { cwd, stdout: "pipe", stderr: "pipe" })
+  return proc.stdout as ReadableStream<Uint8Array>
+}
+
+/**
+ * The tracked `git diff` as a byte stream, so a reload can paint files before
+ * git exits. Resolve the base with `resolveDiffBase` first; feed the stream
+ * through `chunkReader` and `streamDiff`. `spawn` is injectable for tests.
+ */
+export function diffStream(opts: DiffOptions & { spawn?: DiffSpawn }): ReadableStream<Uint8Array> {
+  return (opts.spawn ?? spawnDiff)(diffArgs(opts, opts.base), opts.cwd)
+}
+
+/** Resolve the `--merge-base` and `--since` bases once for both load paths. */
+export async function resolveDiffBase(opts: DiffOptions): Promise<{ base: string; head: boolean }> {
+  const head = await hasHead(opts.cwd)
+  let base = opts.base
+  if (head && opts.mergeBase) {
+    const merged = await mergeBaseOf(opts.cwd, opts.base)
+    if (merged) base = merged
+  }
+  if (head && opts.since) {
+    const before = await baseBefore(opts.cwd, opts.since)
+    if (before) base = before
+  }
+  return { base, head }
+}
+
+/**
+ * Complete a streamed tracked diff: untracked files, submodule notes, binary
+ * descriptions and the status note. `loadDiff` keeps its richer submodule map
+ * from the full patch; the streamed path rediscovers gitlinks from the hunks.
+ */
+export async function finishStreamedDiff(
+  files: DiffFile[],
+  opts: DiffOptions,
+  base: string,
+): Promise<GitResult> {
+  let all = files.map((file) => withSubmodule(file, new Map()))
+  let untrackedCount = 0
+  let skipped = 0
+  let failedToLoad = 0
+
+  if (opts.untracked && !opts.staged) {
+    const untracked = await loadUntracked(opts)
+    const seen = new Set(all.map((file) => file.path))
+    const added = untracked.files.filter((file) => !seen.has(file.path))
+    untrackedCount = added.length
+    skipped = untracked.skipped
+    failedToLoad = untracked.failed
+    all = [...all, ...added]
+  }
+
+  const described = await describeBinaries(all, opts.cwd, base, opts.readBinary ?? readBinaryFromGit)
+  const binaryCount = described.files.filter((file) => file.binary).length
+  const note = composeNote({
+    untracked: untrackedCount,
+    largeSkipped: skipped,
+    failed: failedToLoad,
+    binary: binaryCount,
+    metadataFailed: described.failed,
+  })
+  return { files: described.files, note, base }
+}
+
+/**
  * One `git diff` for the whole review. 191 files and 1.1 MB parses in
  * milliseconds, so per-file lazy loading buys nothing and costs a round trip per
  * keystroke. `--untracked` folds new files in, because the agent's new files are
@@ -300,22 +380,8 @@ async function describeBinaries(
  * the caller through `note` so the UI can say the parse was partial.
  */
 export async function loadDiff(opts: DiffOptions): Promise<GitResult> {
-  const paths = opts.pathspecs.length > 0 ? ["--", ...opts.pathspecs] : []
-  const head = await hasHead(opts.cwd)
-
-  let base = opts.base
-  if (head && opts.mergeBase) {
-    const merged = await mergeBaseOf(opts.cwd, opts.base)
-    if (merged) base = merged
-  }
-  if (head && opts.since) {
-    const before = await baseBefore(opts.cwd, opts.since)
-    if (before) base = before
-  }
-
-  const args = ["diff", "-M", "--src-prefix=a/", "--dst-prefix=b/", `--unified=${opts.context}`]
-  if (opts.staged) args.push("--cached")
-  args.push(base, ...paths)
+  const { base, head } = await resolveDiffBase(opts)
+  const args = diffArgs(opts, base)
 
   const patch = head ? await run(args, opts.cwd, [0, 1]) : ""
   const detailed = parsePatchDetailed(patch)

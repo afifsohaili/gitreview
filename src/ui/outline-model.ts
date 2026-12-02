@@ -1,6 +1,13 @@
 import type { Row } from "../review/model"
 
 export const OUTLINE_LIMIT = 200
+export const OUTLINE_COLUMN_WIDTH = 10
+export const OUTLINE_MIN_WIDTH = 100
+
+/** The column only fits beside the tree and body: a wide terminal and no split. */
+export function outlineVisible(terminalWidth: number, split: boolean): boolean {
+  return !split && Number.isFinite(terminalWidth) && terminalWidth >= OUTLINE_MIN_WIDTH
+}
 
 export type OutlineEntry = {
   index: number
