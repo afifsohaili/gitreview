@@ -1,0 +1,55 @@
+[
+  {
+    "id": "c1",
+    "path": "src/review/rows.ts",
+    "side": "new",
+    "line": 2,
+    "quote": "import { changeRuns, charRuns } from \"./highlight\"",
+    "note": "why both?",
+    "status": "queued",
+    "severity": "nit",
+    "category": "style"
+  },
+  {
+    "id": "c2",
+    "path": "src/review/rows.ts",
+    "side": "old",
+    "line": 2,
+    "quote": "import { changeRuns } from \"./highlight\"",
+    "note": "dropped",
+    "status": "queued"
+  },
+  {
+    "id": "c3",
+    "path": "src/review/rows.ts",
+    "side": "new",
+    "line": 24,
+    "quote": "// trailing addition",
+    "note": "leftover?",
+    "status": "sent",
+    "severity": "minor",
+    "category": "question"
+  },
+  {
+    "id": "c4",
+    "path": "src/other.ts",
+    "side": "new",
+    "line": 1,
+    "quote": "",
+    "note": "not in this diff",
+    "status": "queued"
+  },
+  {
+    "id": "c5",
+    "path": "src/review/rows.ts",
+    "side": "new",
+    "line": 6,
+    "quote": "  return rows",
+    "note": "naming",
+    "status": "detached",
+    "severity": "major",
+    "category": "bug",
+    "endLine": 6,
+    "suggestion": "return lines"
+  }
+]
