@@ -64,12 +64,20 @@ describe("sendPrompt", () => {
 })
 
 describe("listSessions", () => {
-  it("scopes the list to the repo and returns the data array", async () => {
-    stub(() => json({ data: [{ id: "ses_1", title: "Diff review", time: { updated: Date.now() } }] }))
+  it("scopes the list to the repo and drops subagent sessions", async () => {
+    stub(() =>
+      json({
+        data: [
+          { id: "ses_root", title: "Diff review", time: { updated: Date.now() } },
+          { id: "ses_child", title: "Audit migration constraints", parentID: "ses_root", time: { updated: Date.now() } },
+          { id: "ses_root2", title: "Billing", parentID: null, time: { updated: Date.now() } },
+        ],
+      }),
+    )
     const sessions = await listSessions("/repo")
-    expect(sessions.map((session) => session.id)).toEqual(["ses_1"])
+    expect(sessions.map((session) => session.id)).toEqual(["ses_root", "ses_root2"])
     expect(calls[0].url).toContain("directory=%2Frepo")
-    expect(calls[0].url).toContain("limit=30")
+    expect(calls[0].url).toContain("limit=100")
   })
 
   it("throws a readable error when opencode has no service file and no env", async () => {

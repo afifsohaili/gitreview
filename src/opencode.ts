@@ -4,6 +4,8 @@ import os from "node:os"
 export type Session = {
   id: string
   title?: string
+  /** Set when this session was spawned as a subagent; those are not review targets. */
+  parentID?: string | null
   time: { updated: number }
   location?: { directory?: string }
 }
@@ -64,13 +66,19 @@ async function detail(response: Response): Promise<string> {
   return text.slice(0, 300)
 }
 
-/** Sessions for this directory, most recently updated first. Nothing is picked for you. */
-export async function listSessions(directory: string, limit = 30): Promise<Session[]> {
-  const query = new URLSearchParams({ limit: String(limit), directory })
+/**
+ * Root sessions for this directory, most recently updated first. Nothing is
+ * picked for you. Subagent sessions carry a parentID and are dropped here: this
+ * build ignores the `roots` query parameter, so the filter has to happen here.
+ */
+export async function listSessions(directory: string, limit = 100): Promise<Session[]> {
+  const query = new URLSearchParams({ limit: String(limit), directory, roots: "true" })
   const response = await call("GET", `/api/session?${query.toString()}`)
   if (!response.ok) throw new Error(`opencode session list failed (${response.status}): ${await detail(response)}`)
   const parsed = (await response.json()) as { data?: Session[] }
-  return (parsed.data ?? []).filter((session) => session && typeof session.id === "string")
+  return (parsed.data ?? []).filter(
+    (session) => session && typeof session.id === "string" && !session.parentID,
+  )
 }
 
 /**
