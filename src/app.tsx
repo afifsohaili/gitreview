@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import { TextAttributes } from "@opentui/core"
 import { useKeyboard, usePaste, useRenderer, useTerminalDimensions } from "@opentui/solid"
-import { createMemo, createSignal, For, onMount, Show } from "solid-js"
+import { createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js"
 import { watch } from "node:fs"
 import type { DiffFile, DiffLine } from "./types"
 import { STATUS_MARK } from "./patch"
@@ -35,6 +35,8 @@ import {
   type TreeFile,
 } from "./ui/components"
 import { commentIndex, createRowCache, numberOf, sideOf, type LineRow } from "./review/model"
+import { budgetState, chunkPlan, elapsed, inspectionRate, reviewSize } from "./review/budget"
+import { BudgetLine, BudgetPanel } from "./ui/budget"
 import { ComposerOverlay, FilterOverlay, GoToOverlay, PickerOverlay } from "./ui/overlays"
 
 export type AppProps = {
@@ -90,6 +92,9 @@ export function App(props: AppProps) {
   const [pickCursor, setPickCursor] = createSignal(0)
   const [loadingSessions, setLoadingSessions] = createSignal(false)
   const [watching, setWatching] = createSignal(false)
+  const [startedAt, setStartedAt] = createSignal(Date.now())
+  const [now, setNow] = createSignal(Date.now())
+  const [showBudget, setShowBudget] = createSignal(false)
 
   let watcher: ReturnType<typeof watch> | null = null
   let watchTimer: ReturnType<typeof setTimeout> | null = null
@@ -117,6 +122,20 @@ export function App(props: AppProps) {
   const commentCount = (path: string) => index().count(path)
 
   const rows = createMemo(() => rowCache.rowsForFile(currentFile(), comments()))
+
+  const budgetSize = createMemo(() => reviewSize(allFiles()))
+  const budgetElapsed = createMemo(() => elapsed(startedAt(), now()))
+  const budgetRate = createMemo(() => inspectionRate(budgetSize().changedLoc, budgetElapsed()))
+  const budgetVerdict = createMemo(() =>
+    budgetState({ loc: budgetSize().changedLoc, elapsedMs: budgetElapsed() }),
+  )
+  const budgetChunks = createMemo(() =>
+    chunkPlan(
+      allFiles().filter((file) => !reviewed().has(file.path)),
+      400,
+    ),
+  )
+  const nextChunk = createMemo(() => budgetChunks()[0] ?? null)
 
   const persist = () => {
     const target = session()
@@ -580,6 +599,10 @@ export function App(props: AppProps) {
         setLeft(0)
         return setStatus(noise() ? "noise hidden" : "noise shown")
       }
+      if (name === "t") {
+        setShowBudget((value) => !value)
+        return
+      }
       if (name === "w") return toggleWatch()
     },
     {},
@@ -590,6 +613,9 @@ export function App(props: AppProps) {
     if (first) setCurrentPath(first.file.path)
     const index = rows().findIndex((row) => row.kind === "line")
     if (index > 0) setCursor(index)
+    setStartedAt(Date.now())
+    const tick = setInterval(() => setNow(Date.now()), 1_000)
+    onCleanup(() => clearInterval(tick))
   })
 
   const shownTree = createMemo(() => {
@@ -690,12 +716,18 @@ export function App(props: AppProps) {
             {hideReviewed() ? " · reviewed hidden" : ""}
             {pathFilter() ? ` · /${pathFilter()}/` : ""}
           </Span>
+          <BudgetLine
+            state={budgetVerdict()}
+            loc={budgetSize().changedLoc}
+            elapsedMs={budgetElapsed()}
+            rate={budgetRate()}
+          />
         </text>
         <Show
           when={error()}
           fallback={
             <text wrapMode="none" fg={C.dim}>
-              j/k · ctrl+j/k file · ctrl+p go · / filter · c comment · a/A severity · s send · o · r · f · v · q
+              j/k · ctrl+j/k file · ctrl+p go · / filter · c comment · a/A severity · s send · o · r · f · v · t budget · q
             </text>
           }
         >
@@ -707,6 +739,18 @@ export function App(props: AppProps) {
           {status()}
         </text>
       </box>
+
+      <Show when={showBudget()}>
+        <BudgetPanel
+          state={budgetVerdict()}
+          loc={budgetSize().changedLoc}
+          elapsedMs={budgetElapsed()}
+          rate={budgetRate()}
+          width={dimensions().width}
+          chunk={nextChunk()}
+          chunkCount={budgetChunks().length}
+        />
+      </Show>
 
       <Show when={goTo()}>
         <GoToOverlay
