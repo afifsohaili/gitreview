@@ -1,5 +1,5 @@
 /** @jsxImportSource @opentui/solid */
-import { TextAttributes } from "@opentui/core"
+import { TextAttributes, type MouseEvent as TuiMouseEvent } from "@opentui/core"
 import { useKeyboard, usePaste, useRenderer, useTerminalDimensions } from "@opentui/solid"
 import { createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js"
 import { watch } from "node:fs"
@@ -64,6 +64,8 @@ import {
 } from "./ui/palette"
 import { exportFileName, toJson, toMarkdown } from "./export"
 import { limitFiles } from "./diff"
+import { SideBySideView, columnWidths, splitRows as splitViewRows } from "./ui/view"
+import { mouseHandler, type MouseView } from "./ui/mouse"
 
 export type AppProps = {
   repo: string
@@ -137,6 +139,9 @@ export function App(props: AppProps) {
   const [paletteOpen, setPaletteOpen] = createSignal(false)
   const [paletteQuery, setPaletteQuery] = createSignal("")
   const [paletteCursor, setPaletteCursor] = createSignal(0)
+  const [split, setSplit] = createSignal(false)
+  const [wrap, setWrap] = createSignal(false)
+  const [dragAnchor, setDragAnchor] = createSignal<number | null>(null)
 
   let watcher: ReturnType<typeof watch> | null = null
   let watchTimer: ReturnType<typeof setTimeout> | null = null
@@ -215,6 +220,8 @@ export function App(props: AppProps) {
     { id: "filter", label: "filter files by path", keys: "/" },
     { id: "search", label: "search inside the diff", keys: "F" },
     { id: "syntax", label: "toggle syntax highlighting", keys: "H" },
+    { id: "split", label: "toggle side-by-side diff", keys: "ctrl+s" },
+    { id: "wrap", label: "toggle line wrap", keys: "W" },
     { id: "reviewed", label: "mark file reviewed", keys: "r" },
     { id: "hide-reviewed", label: "hide reviewed files", keys: "v" },
     { id: "noise", label: "hide lockfiles and docs", keys: "f" },
@@ -266,6 +273,12 @@ export function App(props: AppProps) {
         return setSearchDraft(searchQuery())
       case "syntax":
         return setSyntaxOn((value) => !value)
+      case "split":
+        setSplit((value) => !value)
+        return setStatus(split() ? "side by side" : "unified")
+      case "wrap":
+        setWrap((value) => !value)
+        return setStatus(wrap() ? "wrap on" : "wrap off")
       case "reviewed":
         return markReviewed()
       case "hide-reviewed":
@@ -323,6 +336,13 @@ export function App(props: AppProps) {
     if (next > top() + view() - 1 - margin) setTop(Math.max(0, next - view() + 1 + margin))
   }
 
+  const scrollRows = (delta: number) => {
+    const max = Math.max(0, rows().length - view())
+    setTop((value) => Math.max(0, Math.min(max, value + delta)))
+    if (cursor() < top()) setCursor(top())
+    if (cursor() > top() + view() - 1) setCursor(top() + view() - 1)
+  }
+
   const selectFile = (path: string) => {
     if (path === currentPath()) return
     setCurrentPath(path)
@@ -341,6 +361,37 @@ export function App(props: AppProps) {
     setTop(0)
     setLeft(0)
   }
+
+  const mouseView = (): MouseView => ({
+    x: 0,
+    y: 0,
+    treeWidth: treeWidth(),
+    top: top(),
+    rows: rows(),
+    tree: shownTree(),
+    treeTop: treeOffset(),
+    height: view(),
+    lines: 3,
+    anchor: dragAnchor(),
+    split: split() ? splitView() : undefined,
+    splitStart: splitStart(),
+    splitLeftWidth: columnWidths(contentWidth() + 11).leftWidth,
+  })
+
+  const handleMouse = mouseHandler({
+    onRow: (row) => {
+      setCursor(row)
+      setSelecting(null)
+      setDragAnchor(rows()[row]?.kind === "line" ? row : null)
+    },
+    onFile: (path) => selectFile(path),
+    onScroll: (delta) => scrollRows(delta),
+    onSelect: (anchor, row) => {
+      setSelecting(anchor)
+      setCursor(row)
+    },
+    onEnd: () => setDragAnchor(null),
+  })
 
   const moveFile = (delta: number) => {
     const list = tree().filter((row): row is TreeFile => row.kind === "file")
@@ -821,6 +872,11 @@ export function App(props: AppProps) {
         setPaletteCursor(0)
         return
       }
+      if (key.ctrl && name === "s") {
+        setSplit((value) => !value)
+        setDragAnchor(null)
+        return setStatus(split() ? "side by side" : "unified")
+      }
       if (key.ctrl && name === "x") {
         setChecklistOpen((value) => !value)
         return
@@ -993,6 +1049,10 @@ export function App(props: AppProps) {
         setShowBudget((value) => !value)
         return
       }
+      if (name === "w" && upper) {
+        setWrap((value) => !value)
+        return setStatus(wrap() ? "wrap on" : "wrap off")
+      }
       if (name === "w") return toggleWatch()
     },
     {},
@@ -1018,14 +1078,30 @@ export function App(props: AppProps) {
     onCleanup(() => clearInterval(tick))
   })
 
-  const shownTree = createMemo(() => {
+  const treeOffset = createMemo(() => {
     const list = tree()
     const index = list.findIndex((row) => row.kind === "file" && row.file.path === currentFile()?.path)
-    const start = Math.max(0, Math.min(index - Math.floor(view() / 2), Math.max(0, list.length - view())))
+    return Math.max(0, Math.min(index - Math.floor(view() / 2), Math.max(0, list.length - view())))
+  })
+
+  const shownTree = createMemo(() => {
+    const list = tree()
+    const start = treeOffset()
     return list.slice(start, start + view())
   })
 
   const shownRows = createMemo(() => rows().slice(top(), top() + view()))
+  const splitView = createMemo(() => splitViewRows(rows()))
+  const splitStart = createMemo(() => {
+    const list = splitView()
+    const at = list.findIndex((row) => {
+      if (row.kind !== "pair") return row.row >= top()
+      const last = row.right?.row ?? row.left?.row ?? 0
+      return last >= top()
+    })
+    return Math.max(0, at)
+  })
+  const shownSplit = createMemo(() => splitView().slice(splitStart(), splitStart() + view()))
   const goMatches = createMemo(() => rankFiles(goQuery(), files().map((file) => file.path), 40))
   const shownGo = createMemo(() => {
     const size = 8
@@ -1041,7 +1117,14 @@ export function App(props: AppProps) {
 
   return (
     <box flexDirection="column" width="100%" height="100%">
-      <box flexDirection="row" flexGrow={1}>
+      <box
+        flexDirection="row"
+        flexGrow={1}
+        onMouseDown={(event: TuiMouseEvent) => handleMouse(event, mouseView())}
+        onMouseDrag={(event: TuiMouseEvent) => handleMouse(event, mouseView())}
+        onMouseUp={(event: TuiMouseEvent) => handleMouse(event, mouseView())}
+        onMouseScroll={(event: TuiMouseEvent) => handleMouse(event, mouseView())}
+      >
         <box
           width={treeWidth()}
           border
@@ -1082,24 +1165,36 @@ export function App(props: AppProps) {
             </Show>
           </text>
 
-          <For each={shownRows()}>
-            {(row, index) =>
-              row.kind === "hunk" ? (
-                <HunkView header={row.header} />
-              ) : row.kind === "comment" ? (
-                <CommentView comment={row.comment} selected={top() + index() === cursor()} />
-              ) : (
-                <LineView
-                  line={row.line}
-                  runs={row.runs}
-                  syntax={syntaxOn() ? highlight(row.line.text, language()) : null}
-                  selected={top() + index() === cursor()}
-                  left={left()}
-                  width={contentWidth()}
-                />
-              )
+          <Show
+            when={split()}
+            fallback={
+              <For each={shownRows()}>
+                {(row, index) =>
+                  row.kind === "hunk" ? (
+                    <HunkView header={row.header} />
+                  ) : row.kind === "comment" ? (
+                    <CommentView comment={row.comment} selected={top() + index() === cursor()} />
+                  ) : (
+                    <LineView
+                      line={row.line}
+                      runs={row.runs}
+                      syntax={syntaxOn() ? highlight(row.line.text, language()) : null}
+                      selected={top() + index() === cursor()}
+                      left={left()}
+                      width={contentWidth()}
+                    />
+                  )
+                }
+              </For>
             }
-          </For>
+          >
+            <SideBySideView
+              rows={shownSplit()}
+              selected={cursor()}
+              width={contentWidth() + 11}
+              wrap={wrap()}
+            />
+          </Show>
         </box>
       </box>
 
