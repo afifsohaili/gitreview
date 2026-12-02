@@ -1,0 +1,23 @@
+{
+  "name": "gitreview",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "bin": {
+    "gitreview": "./bin/gitreview.ts"
+  },
+  "scripts": {
+    "dev": "bun run bin/gitreview.ts",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@opentui/core": "0.3.1",
+    "@opentui/solid": "0.3.1",
+    "solid-js": "1.9.10"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "typescript": "^5"
+  }
+}
