@@ -263,7 +263,8 @@ describe("bindingTable", () => {
   it("maps every key in the keymap to its action", () => {
     expect(defaults.get("j")).toBe("move-down")
     expect(defaults.get("down")).toBe("move-down")
-    expect(defaults.get("ctrl+p")).toBe("go-to-file")
+    expect(defaults.get("ctrl+o")).toBe("go-to-file")
+    expect(defaults.get("ctrl+p")).toBe("move-file-up")
     expect(defaults.get("gg")).toBe("top")
     expect(defaults.size).toBe(KEYMAP.reduce((total, entry) => total + entry.keys.length, 0))
   })
@@ -308,7 +309,8 @@ describe("actionForKey", () => {
   it("resolves aliases from the keyboard and from config", () => {
     expect(actionForKey("return", defaults, defaults)).toBe("comment")
     expect(actionForKey("pgdn", defaults, defaults)).toBe("page-down")
-    expect(actionForKey("control+p", defaults, defaults)).toBe("go-to-file")
+    expect(actionForKey("control+o", defaults, defaults)).toBe("go-to-file")
+    expect(actionForKey("control+p", defaults, defaults)).toBe("move-file-up")
     expect(actionForKey("ctrL+J", defaults, defaults)).toBe("move-file-down")
   })
 

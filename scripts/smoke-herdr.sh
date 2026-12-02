@@ -81,6 +81,10 @@ expect "files ·" "gg returns to the first row"
 
 pos() { screen | grep -oE 'files · [0-9]+/[0-9]+' | head -1 | sed -E 's|files · ([0-9]+)/.*|\1|'; }
 start=$(pos)
+send ctrl+p
+screen | grep -qE 'files · 1/' || fail "ctrl+p did not go to the previous file"
+echo "ok: ctrl+p goes to the previous file"
+
 send 5 j
 five=$(pos)
 [ $((five - start)) -eq 5 ] || fail "5j moved $((five - start)) rows, expected 5"
@@ -126,8 +130,8 @@ expect "wrap on" "W turns wrapping on"
 send W
 expect "wrap off" "W turns wrapping off"
 
-send ctrl+p
-expect "go to file" "ctrl+p opens the file picker"
+send ctrl+o
+expect "go to file" "ctrl+o opens the file picker"
 send escape
 
 send Z

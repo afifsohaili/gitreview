@@ -64,7 +64,7 @@ describe("help", () => {
   test("help search matches a label and a key", () => {
     const entries = helpEntries()
     expect(filterHelp(entries, "budget").map((entry) => entry.id)).toContain("budget")
-    expect(filterHelp(entries, "ctrl+p").map((entry) => entry.id)).toContain("go-to-file")
+    expect(filterHelp(entries, "ctrl+o").map((entry) => entry.id)).toContain("go-to-file")
   })
 
   test("help search is case-insensitive and trims", () => {

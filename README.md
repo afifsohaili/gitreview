@@ -87,7 +87,7 @@ opens the same list as a searchable overlay; `:` opens the command palette.
 | `j` / `down` | one row down | move |
 | `k` / `up` | one row up | move |
 | `ctrl+j` / `ctrl+n` / `]f` / `J` | next file | file |
-| `ctrl+k` / `[f` / `K` | previous file | file |
+| `ctrl+p` / `ctrl+k` / `[f` / `K` | previous file | file |
 | `ctrl+d` / `ctrl+f` | half page down | move |
 | `ctrl+u` / `ctrl+b` | half page up | move |
 | `pagedown` | full page down | move |
@@ -99,7 +99,7 @@ opens the same list as a searchable overlay; `:` opens the command palette.
 | `h` / `left` | scroll code left | move |
 | `l` / `right` | scroll code right | move |
 | `0` | back to column 1 | move |
-| `ctrl+p` | go to file | file |
+| `ctrl+o` | go to file | file |
 | `/` | filter files by path | file |
 | `c` / `enter` | comment on line | comment |
 | `dd` | delete comment | comment |
@@ -143,8 +143,8 @@ opens the same list as a searchable overlay; `:` opens the command palette.
 | `X` | files without a test change | review |
 | `m` | set a mark | move |
 | `'` | jump to a mark | move |
-| `ctrl+o` | jump back | move |
-| `ctrl+i` | jump forward | move |
+| `[o` | jump back | move |
+| `]o` / `ctrl+i` | jump forward | move |
 | `Z` | focus one hunk | view |
 | `O` | toggle the file outline | view |
 | `:commits` | review commit by commit | review |

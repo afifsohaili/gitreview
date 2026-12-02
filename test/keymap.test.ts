@@ -28,7 +28,7 @@ describe("keymap", () => {
   test("the hint line names the core actions", () => {
     const line = hintLine()
     expect(line).toContain("j one row")
-    expect(line).toContain("ctrl+p go to")
+    expect(line).toContain("ctrl+o go to")
     expect(line).toContain("q save")
   })
 })

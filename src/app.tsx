@@ -555,6 +555,15 @@ export function App(props: AppProps) {
     if (advanceTo && advanceTo !== file.path) selectFile(advanceTo)
   }
 
+  const stepJump = (direction: 1 | -1) => {
+    const can = direction === 1 ? canForward(jumps()) : canBack(jumps())
+    if (!can) return setStatus(direction === 1 ? "no jump forward" : "no jump back")
+    const next = direction === 1 ? jumpForward(jumps()) : jumpBack(jumps())
+    setJumps(next)
+    const target = jumpTarget(next)
+    if (target) jumpToMark(target, false)
+  }
+
   const jumpToMark = (mark: Mark, record: boolean) => {
     selectFile(mark.path)
     const index = currentFile()?.path === mark.path ? revealLine(mark.side, mark.line) : -1
@@ -2267,6 +2276,7 @@ export function App(props: AppProps) {
           if (entry) selectFile(entry.path)
           return
         }
+        if (name === "o") return stepJump(forward ? 1 : -1)
         return
       }
       if (pending() === "m") {
@@ -2324,28 +2334,14 @@ export function App(props: AppProps) {
       if (name === "'" || name === "quote" || key.sequence === "'") return setPending("'")
       if (name === "@" || name === "at" || key.sequence === "@") return setPending("@")
       if (key.ctrl && name === "o") {
-        if (!canBack(jumps())) return setStatus("no jump back")
-        const next = jumpBack(jumps())
-        setJumps(next)
-        const target = jumpTarget(next)
-        if (target) jumpToMark(target, false)
-        return
-      }
-      if (key.ctrl && name === "i") {
-        if (!canForward(jumps())) return setStatus("no jump forward")
-        const next = jumpForward(jumps())
-        setJumps(next)
-        const target = jumpTarget(next)
-        if (target) jumpToMark(target, false)
-        return
-      }
-      if (key.ctrl && (name === "n" || name === "j")) return moveFile(takeCount())
-      if (key.ctrl && name === "p") {
         setGoTo(true)
         setGoQuery("")
         setGoCursor(0)
         return
       }
+      if (key.ctrl && name === "i") return stepJump(1)
+      if (key.ctrl && (name === "n" || name === "j")) return moveFile(takeCount())
+      if (key.ctrl && name === "p") return moveFile(-takeCount())
       if (key.ctrl && name === "k") return moveFile(-takeCount())
       if (key.ctrl && (name === "f" || name === "d")) return move(half() * takeCount())
       if (key.ctrl && (name === "b" || name === "u")) return move(-half() * takeCount())
