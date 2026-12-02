@@ -172,7 +172,8 @@ export function App(props: AppProps) {
   const files = createMemo(() => applyNoiseFilter(allFiles(), noise()))
   const tree = createMemo(() => buildTree(files(), collapsed()))
   const currentFile = createMemo(() => files().find((file) => file.path === currentPath()) ?? files()[0])
-  const queued = createMemo(() => comments().filter((comment) => comment.status !== "sent"))
+  const queued = createMemo(() => comments().filter((comment) => comment.status === "queued"))
+  const detached = createMemo(() => comments().filter((comment) => comment.status === "detached"))
 
   const commentCount = (path: string) =>
     comments().filter((comment) => comment.path === path && comment.status !== "sent").length
@@ -291,6 +292,7 @@ export function App(props: AppProps) {
   }
 
   const send = async (only?: Comment) => {
+    if (only?.status === "detached") return setStatus("that comment lost its line — delete it or move it")
     const list = only ? [only] : queued()
     if (list.length === 0) return setStatus("nothing to send")
     const target = session()
@@ -547,7 +549,7 @@ export function App(props: AppProps) {
           <Span fg={C.muted}>
             {"   "}
             {files().length} files · {queued().length} queued ·{" "}
-            {comments().filter((comment) => comment.status === "sent").length} sent
+            {detached().length} detached · {comments().filter((comment) => comment.status === "sent").length} sent
             {watching() ? " · watch" : ""}
             {noise() ? " · noise hidden" : ""}
           </Span>
