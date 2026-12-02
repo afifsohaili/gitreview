@@ -61,6 +61,15 @@ five=$(pos)
 [ $((five - start)) -eq 5 ] || fail "5j moved $((five - start)) rows, expected 5"
 echo "ok: 5j moves by a count"
 
+send V
+expect "select " "V starts a range"
+send j
+send y
+expect "yanked " "y yanks the selected range"
+
+send Y
+expect "yanked file " "Y yanks the file path"
+
 send ctrl+s
 expect "side by side" "ctrl+s splits the diff"
 send ctrl+s
@@ -82,6 +91,17 @@ send return
 expect "comment queued" "enter saves a comment"
 send j d d
 expect "comment removed" "dd deletes the comment under the cursor"
+
+send c
+expect "comment" "c opens the composer over the next line"
+type_text "range note"
+send return
+expect "comment queued" "enter saves the range comment"
+send V
+expect "select " "V starts a range over the comment"
+send j
+send d
+expect "deleted 1 comment" "visual d deletes the comment in the range"
 
 send t
 expect "review budget" "t opens the budget panel"
