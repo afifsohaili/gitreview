@@ -24,6 +24,8 @@ cleanup() {
   [ -n "${state_dir:-}" ] && rm -rf "$state_dir"
   [ -n "${keymap_config:-}" ] && rm -f "$keymap_config"
   [ -n "${keymap_state_dir:-}" ] && rm -rf "$keymap_state_dir"
+  [ -n "${whitespace_tab:-}" ] && herdr tab close "$whitespace_tab" >/dev/null 2>&1 || true
+  [ -n "${whitespace_dir:-}" ] && rm -rf "$whitespace_dir"
 }
 trap cleanup EXIT
 
@@ -281,6 +283,35 @@ else
 fi
 
 main_pane=$pane
+
+whitespace_dir=$(mktemp -d)
+whitespace_repo="$whitespace_dir/repo"
+mkdir -p "$whitespace_repo"
+git -C "$whitespace_repo" init -q
+printf 'base\n' > "$whitespace_repo/file.ts"
+git -C "$whitespace_repo" add file.ts
+git -C "$whitespace_repo" -c user.email=smoke@example.com -c user.name=smoke commit -qm base
+printf 'base\n\tindented\nspaced  \n' > "$whitespace_repo/file.ts"
+whitespace_state_dir=$(mktemp -d)
+whitespace_label="smoke-whitespace-$(date +%s)"
+whitespace_created=$(herdr tab create --workspace "$HERDR_WORKSPACE_ID" --label "$whitespace_label" --cwd "$whitespace_repo" --no-focus)
+whitespace_tab=$(jq -r '.result.tab.tab_id' <<<"$whitespace_created")
+pane=$(jq -r '.result.root_pane.pane_id' <<<"$whitespace_created")
+herdr pane run "$pane" "clear; GITREVIEW_STATE_DIR=$whitespace_state_dir bun run $repo/bin/gitreview.ts HEAD" >/dev/null
+herdr pane wait-output "$pane" --match "target" --source visible --timeout 30000 >/dev/null \
+  || fail "the whitespace pane never painted its footer"
+expect "files ·" "the whitespace pane paints"
+herdr pane send-text "$pane" ":"
+sleep 0.4
+type_text "whitespace all"
+send return
+expect "whitespace all" ":whitespace all sets the mode"
+screen | grep "indented" | grep -qE "→|>" || fail "the tab is not drawn as a mark on an indented line"
+echo "ok: the tab is drawn as a mark"
+screen | grep -qE "spaced[·.]" || fail "trailing spaces are not drawn"
+echo "ok: trailing spaces are drawn"
+pane=$main_pane
+
 keymap_config=$(mktemp)
 printf '%s' '{"keymap":{"move-down":["n"]}}' > "$keymap_config"
 keymap_state_dir=$(mktemp -d)

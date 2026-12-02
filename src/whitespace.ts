@@ -1,4 +1,26 @@
 import type { DiffFile, DiffLine, Hunk } from "./types"
+import { sliceText } from "./text"
+
+/** How much whitespace the reader wants drawn. `off` keeps the raw line. */
+export type WhitespaceMode = "off" | "trailing" | "all"
+
+export type WhitespaceModeParse =
+  | { ok: true; mode: WhitespaceMode }
+  | { ok: false; code: "invalid-mode"; error: string }
+
+/** `:whitespace` with no argument means `all`; anything else is a typed error. */
+export function parseWhitespaceMode(input: string): WhitespaceModeParse {
+  const wanted = input.trim().toLowerCase()
+  if (wanted.length === 0) return { ok: true, mode: "all" }
+  if (wanted === "off" || wanted === "trailing" || wanted === "all") {
+    return { ok: true, mode: wanted }
+  }
+  return {
+    ok: false,
+    code: "invalid-mode",
+    error: `whitespace: expected all, trailing or off, got ${JSON.stringify(input)}; try :whitespace all`,
+  }
+}
 
 /** What `visibleWhitespace` paints. `ascii` swaps in `.`, `>`, `$`. */
 export type WhitespaceMarks = {
@@ -106,6 +128,27 @@ export function visibleWhitespace(text: string, marks: WhitespaceMarks = {}): st
     index += char.length
   }
   return marks.eol ? out + glyphs.eol : out
+}
+
+/**
+ * The exact text a `LineView` paints. Marks are applied after the scroll slice
+ * so a tab is drawn where the reader can see it, and `off` is the plain slice.
+ */
+export function lineWhitespaceText(
+  text: string,
+  left: number,
+  width: number,
+  mode: WhitespaceMode,
+  ascii: boolean,
+): string {
+  const slice = sliceText(text, left, width)
+  if (mode === "off") return slice
+  return visibleWhitespace(slice, {
+    trailing: mode === "all" || mode === "trailing",
+    tabs: mode === "all",
+    eol: false,
+    ascii,
+  })
 }
 
 /** Spaces and tabs at the end of a line, which a reviewer cannot see. */

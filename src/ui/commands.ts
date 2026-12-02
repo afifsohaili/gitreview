@@ -63,6 +63,7 @@ export const PALETTE_COMMANDS: readonly Command[] = [
   { id: "filter", label: "filter files by path", keys: "/" },
   { id: "search", label: "search inside the diff", keys: "F" },
   { id: "syntax", label: "toggle syntax highlighting", keys: "H" },
+  { id: "whitespace", label: "draw whitespace marks", keys: "" },
   { id: "split", label: "toggle side-by-side diff", keys: "ctrl+s" },
   { id: "wrap", label: "toggle line wrap", keys: "W" },
   { id: "reviewed", label: "mark file reviewed", keys: "r" },
@@ -96,6 +97,7 @@ const PALETTE_ARGUMENTS: Readonly<Record<string, CommandArgs>> = {
   filter: "text",
   search: "text",
   export: "text",
+  whitespace: "text",
 }
 
 export const DEFAULT_COMMANDS: readonly CommandSpec[] = [
