@@ -203,6 +203,18 @@ send return
 expect "memory" "the palette reports the memory budget"
 send escape
 
+herdr pane send-text "$pane" ":"
+sleep 0.4
+type_text 'filter ts$'
+send return
+expect 'filter /ts$/' ":filter applies a path regex from the command line"
+
+herdr pane send-text "$pane" ":"
+sleep 0.4
+type_text "theme light"
+send return
+expect "theme light" ":theme light applies the palette"
+
 send q
 for _ in 1 2 3 4 5 6 7 8 9 10; do
   sleep 0.2

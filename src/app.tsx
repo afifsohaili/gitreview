@@ -131,6 +131,20 @@ import {
   type Command,
 } from "./ui/palette"
 import { exportFileName, toGithubReview, toJson, toMarkdown } from "./export"
+import {
+  PALETTE_COMMANDS,
+  actionFor,
+  commandHistory,
+  completeCommand,
+  expandSequence,
+  historyDown,
+  historyPush,
+  historyReset,
+  historyUp,
+  historyValue,
+  parseCommandLine,
+  type CommandSpec,
+} from "./ui/commands"
 import { submitReview } from "./github"
 import { limitFiles } from "./diff"
 import { SideBySideView, columnWidths, splitRows as splitViewRows } from "./ui/view"
@@ -212,6 +226,7 @@ export function App(props: AppProps) {
   const [paletteOpen, setPaletteOpen] = createSignal(false)
   const [paletteQuery, setPaletteQuery] = createSignal("")
   const [paletteCursor, setPaletteCursor] = createSignal(0)
+  const [commandHistoryState, setCommandHistoryState] = createSignal(commandHistory())
   const [count, setCount] = createSignal(0)
   const [riskSort, setRiskSort] = createSignal(false)
   const [notes, setNotes] = createSignal<ReturnType<typeof readNotesFile>["notes"]>([])
@@ -424,37 +439,10 @@ export function App(props: AppProps) {
     }
   }
 
-  const COMMANDS: Command[] = [
-    { id: "budget", label: "toggle review budget", keys: "t" },
-    { id: "checklist", label: "toggle review checklist", keys: "ctrl+x" },
-    { id: "filter", label: "filter files by path", keys: "/" },
-    { id: "search", label: "search inside the diff", keys: "F" },
-    { id: "syntax", label: "toggle syntax highlighting", keys: "H" },
-    { id: "split", label: "toggle side-by-side diff", keys: "ctrl+s" },
-    { id: "wrap", label: "toggle line wrap", keys: "W" },
-    { id: "reviewed", label: "mark file reviewed", keys: "r" },
-    { id: "hide-reviewed", label: "hide reviewed files", keys: "v" },
-    { id: "noise", label: "hide lockfiles and docs", keys: "f" },
-    { id: "reload", label: "re-read the diff", keys: "R" },
-    { id: "watch", label: "watch the repository", keys: "w" },
-    { id: "export", label: "export review as markdown", keys: "E" },
-    { id: "export-json", label: "export review as JSON", keys: "E" },
-    { id: "help", label: "show every key", keys: "?" },
-    { id: "github", label: "submit review to GitHub", keys: "ctrl+g" },
-    { id: "playlist-next", label: "next file in the review playlist", keys: "]g" },
-    { id: "playlist-prev", label: "previous file in the review playlist", keys: "[g" },
-    { id: "focus", label: "focus on one hunk at a time", keys: "Z" },
-    { id: "focus-next", label: "next hunk in focus mode", keys: "]h" },
-    { id: "focus-prev", label: "previous hunk in focus mode", keys: "[h" },
-    { id: "risk-sort", label: "sort the tree by risk", keys: "" },
-    { id: "test-gaps", label: "list changed files without a test change", keys: "X" },
-    { id: "comment-merge", label: "merge duplicate comments", keys: "" },
-    { id: "comment-apply", label: "apply this comment to every occurrence", keys: "" },
-    { id: "memory", label: "show the memory budget", keys: "" },
-    { id: "quit", label: "save and quit", keys: "q" },
-  ]
+  const COMMANDS: readonly Command[] = PALETTE_COMMANDS
   const helpList = createMemo(() => filterHelp(helpEntries(), helpQuery()))
   const paletteMatches = createMemo(() => rankCommands(paletteQuery(), COMMANDS))
+  const paletteArgumentMode = createMemo(() => parseCommandLine(paletteQuery()).argumentMode)
   const paletteStartRow = createMemo(() => paletteStart(paletteCursor(), 10, paletteMatches().length))
 
   const footerContext = (): FooterContext => {
@@ -573,9 +561,130 @@ export function App(props: AppProps) {
       }
       case "help":
         return setHelpOpen(true)
+      case "send":
+        return void send()
       case "quit":
         return quit()
     }
+  }
+
+  const applyArgument = (spec: CommandSpec, args: string[]) => {
+    const value = args.join(" ")
+    switch (spec.id) {
+      case "filter": {
+        const source = value.trim()
+        if (source.length > 0 && compilePathFilter(source) === null) {
+          return setError(`filter: ${JSON.stringify(source)} is not a valid regex; fix it and press enter`)
+        }
+        setPathFilter(source)
+        persist()
+        ensureSelection()
+        return setStatus(source ? `filter /${source}/` : "filter cleared")
+      }
+      case "search": {
+        const text = value
+        setSearchDraft(text)
+        setSearchQuery(text)
+        persist()
+        if (text.length === 0) return setStatus("search cleared")
+        const outcome = findMatches(files(), text)
+        if (!outcome.ok) return setError(outcome.message)
+        if (outcome.matches.length === 0) return setStatus("no matches")
+        setSearchIndex(0)
+        jumpToMatch(outcome.matches[0])
+        return setStatus(`${outcome.matches.length} matches${outcome.truncated ? " (truncated)" : ""}`)
+      }
+      case "theme": {
+        const mode = value.trim().toLowerCase()
+        if (mode !== "dark" && mode !== "light") {
+          return setError(`theme: expected dark or light, got ${JSON.stringify(value)}; try :theme light`)
+        }
+        applyPalette(
+          resolvePalette({
+            mode,
+            noColor: props.noColor,
+            colorDepth: detectColorDepth(process.env),
+          }),
+        )
+        return setStatus(`theme ${mode}`)
+      }
+      case "export": {
+        const format = value.trim().toLowerCase() || "markdown"
+        const kind = format === "md" || format === "markdown" ? "markdown" : format === "json" ? "json" : null
+        if (!kind) return setError(`export: expected md or json, got ${JSON.stringify(value)}; try :export json`)
+        void exportReview(kind)
+        return
+      }
+      case "mark": {
+        const key = value.trim()
+        if (!/^[a-z]$/.test(key)) {
+          return setError(`mark: expected one letter a-z, got ${JSON.stringify(value)}; try :mark a`)
+        }
+        const row = rows()[cursor()]
+        if (row?.kind !== "line") return setStatus("cursor is not on a line")
+        const mark = { path: currentPath(), line: numberOf(row.line), side: sideOf(row.line) }
+        const outcome = setMark(marks(), key, mark)
+        if (!outcome.ok) return setError(outcome.error)
+        setMarks(outcome.marks)
+        persist()
+        return setStatus(`mark ${key} · ${mark.path}:${mark.line}`)
+      }
+      case "jump": {
+        const key = value.trim()
+        if (!/^[a-z]$/.test(key)) {
+          return setError(`jump: expected one letter a-z, got ${JSON.stringify(value)}; try :jump a`)
+        }
+        const outcome = getMark(marks(), key)
+        if (outcome.ok && outcome.mark) return jumpToMark(outcome.mark, true)
+        return setStatus(`mark ${key} is not set`)
+      }
+      case "open": {
+        const wanted = value.trim()
+        if (wanted.length === 0) return setError("open: needs a path; try :open src/app.tsx")
+        const hit =
+          files().find((file) => file.path === wanted) ??
+          files().find((file) => file.path.endsWith(wanted))
+        if (!hit) return setError(`open: no changed file matches ${JSON.stringify(wanted)}; check the path`)
+        selectFile(hit.path)
+        return setStatus(hit.path)
+      }
+      case "line": {
+        const wanted = Number.parseInt(value.trim(), 10)
+        const at = rows().findIndex(
+          (row) => row.kind === "line" && numberOf(row.line) === wanted,
+        )
+        if (at < 0) return setError(`line: ${wanted} is not in ${currentPath() || "this file"}; check the number`)
+        setCursor(at)
+        setTop(Math.max(0, at - 3))
+        return setStatus(`line ${wanted}`)
+      }
+    }
+  }
+
+  const paletteHasAction = (id: string) => PALETTE_COMMANDS.some((command) => command.id === id)
+
+  const runCommandLine = (input: string) => {
+    setPaletteOpen(false)
+    setPaletteQuery("")
+    setPaletteCursor(0)
+    const sequence = expandSequence(input)
+    if (sequence.error && sequence.error.code !== "too-many") return setError(sequence.error.message)
+    for (const part of sequence.parts) {
+      const parsed = parseCommandLine(part)
+      if (parsed.error || !parsed.spec) {
+        return setError(parsed.error?.message ?? `runCommandLine: unknown command ${JSON.stringify(parsed.name)}`)
+      }
+      const kind = parsed.spec.args ?? "none"
+      if (kind !== "none" && parsed.argumentMode) {
+        applyArgument(parsed.spec, parsed.args)
+        continue
+      }
+      if (kind !== "none" && !paletteHasAction(parsed.spec.id)) {
+        return setError(`${parsed.spec.id}: missing argument; type a value after a space and press enter`)
+      }
+      runCommand(actionFor(parsed.spec))
+    }
+    if (sequence.error) setError(sequence.error.message)
   }
 
   const persist = () => {
@@ -1134,30 +1243,68 @@ export function App(props: AppProps) {
         if (name === "escape" || key.sequence === ":") {
           setPaletteOpen(false)
           setPaletteQuery("")
+          setPaletteCursor(0)
+          setCommandHistoryState((state) => historyReset(state))
           return
-        }
-        if (name === "j" || name === "down" || (key.ctrl && name === "n")) {
-          return setPaletteCursor((i) => movePaletteCursor(i, 1, paletteMatches().length))
-        }
-        if (name === "k" || name === "up" || (key.ctrl && name === "p")) {
-          return setPaletteCursor((i) => movePaletteCursor(i, -1, paletteMatches().length))
         }
         if (name === "return") {
-          const chosen = paletteMatches()[paletteCursor()]
-          setPaletteQuery("")
-          setPaletteCursor(0)
-          if (chosen) runCommand(chosen.command.id)
-          else setPaletteOpen(false)
+          const input = paletteQuery()
+          if (input.trim().length === 0) {
+            const chosen = paletteMatches()[paletteCursor()]
+            setPaletteQuery("")
+            setPaletteCursor(0)
+            if (chosen) runCommand(chosen.command.id)
+            else setPaletteOpen(false)
+            return
+          }
+          setCommandHistoryState((state) => historyPush(state, input))
+          runCommandLine(input)
           return
+        }
+        const edited = () => {
+          setPaletteCursor(0)
+          setCommandHistoryState((state) => historyReset(state))
         }
         if (name === "backspace") {
           setPaletteQuery((value) => value.slice(0, -1))
+          edited()
+          return
+        }
+        const recalling = commandHistoryState().cursor >= 0
+        if (name === "down" || (key.ctrl && name === "n")) {
+          if (recalling) {
+            const next = historyDown(commandHistoryState())
+            setCommandHistoryState(next)
+            setPaletteQuery(historyValue(next))
+            setPaletteCursor(0)
+            return
+          }
+          return setPaletteCursor((i) => movePaletteCursor(i, 1, paletteMatches().length))
+        }
+        if (name === "up" || (key.ctrl && name === "p")) {
+          if (recalling || (paletteQuery().length === 0 && commandHistoryState().entries.length > 0)) {
+            const next = historyUp(commandHistoryState(), paletteQuery())
+            setCommandHistoryState(next)
+            setPaletteQuery(historyValue(next))
+            setPaletteCursor(0)
+            return
+          }
+          return setPaletteCursor((i) => movePaletteCursor(i, -1, paletteMatches().length))
+        }
+        if (!paletteArgumentMode() && paletteQuery().length === 0) {
+          if (name === "j") return setPaletteCursor((i) => movePaletteCursor(i, 1, paletteMatches().length))
+          if (name === "k") return setPaletteCursor((i) => movePaletteCursor(i, -1, paletteMatches().length))
+        }
+        if (!paletteArgumentMode() && name === "tab") {
+          const completion = completeCommand(paletteQuery())[0]
+          if (!completion) return
+          setPaletteQuery(completion.completed)
           setPaletteCursor(0)
           return
         }
         if (key.sequence && key.sequence.length === 1 && !key.ctrl && !key.meta) {
           setPaletteQuery((value) => value + key.sequence)
-          setPaletteCursor(0)
+          edited()
         }
         return
       }
