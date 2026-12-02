@@ -35,6 +35,19 @@ bun run test/bench/bench.ts --check
 All three must pass. `bun test` must show zero failures. Do not raise a bench
 budget to make a gate pass unless your brief asks for it; report the number.
 
+## Commit
+
+One conventional commit per phase, on your branch, per `/commit`:
+
+- `type(scope): subject`
+- body line `Why: <one sentence naming the request>`
+- stage only the files you changed plus `plans/0001-100x/reports/<id>-<slug>.md`
+- never push; never `git add -A`
+
+The report file is new (do not edit `PLAN.md`, five agents share it). It records
+status, what shipped, divergences, next-phase must-know, test names, red output,
+gate numbers and the wiring the integrator must do.
+
 ## Report back
 
 Your final message is data, not prose. Include:
