@@ -880,6 +880,22 @@ export function App(props: AppProps) {
         persist()
         return setStatus(`applied to ${created.length} more line${created.length === 1 ? "" : "s"}`)
       }
+      case "outline":
+        toggleOutline()
+        return
+      case "commits":
+        void openCommits()
+        return
+      case "history":
+        void openHistory()
+        return
+      case "blame":
+        void toggleBlame()
+        return
+      case "quickfix":
+        setQuickfixOpen(true)
+        setQuickfixCursor(0)
+        return
       case "memory": {
         const report = memoryReport({ files: allFiles(), rowBytes: 0, budgetBytes: 512 * 1024 * 1024 })
         return setStatus(`memory ${formatBytes(report.totalBytes)} · ${formatRatio(report.totalBytes, 512 * 1024 * 1024)} of 512 MB`)

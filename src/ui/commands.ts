@@ -84,6 +84,11 @@ export const PALETTE_COMMANDS: readonly Command[] = [
   { id: "comment-merge", label: "merge duplicate comments", keys: "" },
   { id: "comment-apply", label: "apply this comment to every occurrence", keys: "" },
   { id: "memory", label: "show the memory budget", keys: "" },
+  { id: "outline", label: "toggle the file outline", keys: "O" },
+  { id: "commits", label: "review commit by commit", keys: "" },
+  { id: "history", label: "file history", keys: "g h" },
+  { id: "blame", label: "toggle blame", keys: "B" },
+  { id: "quickfix", label: "list every open item", keys: "ctrl+q" },
   { id: "quit", label: "save and quit", keys: "q" },
 ]
 

@@ -95,7 +95,7 @@ describe("help", () => {
       "fold-close",
       "fold-toggle",
     ])
-    expect(prefixHelp(entries, "g").map((entry) => entry.id)).toEqual(["top"])
+    expect(prefixHelp(entries, "g").map((entry) => entry.id)).toEqual(["top", "history"])
     expect(prefixHelp(entries, "")).toEqual([])
   })
 })

@@ -146,6 +146,12 @@ opens the same list as a searchable overlay; `:` opens the command palette.
 | `ctrl+o` | jump back | move |
 | `ctrl+i` | jump forward | move |
 | `Z` | focus one hunk | view |
+| `O` | toggle the file outline | view |
+| `:commits` | review commit by commit | review |
+| `g h` | file history | file |
+| `B` | toggle blame | view |
+| `ctrl+q` | list every open item | review |
+| `space` | select a file for bulk actions | file |
 | `]h` | next hunk | move |
 | `[h` | previous hunk | move |
 <!-- KEYMAP:END -->

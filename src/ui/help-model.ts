@@ -58,6 +58,12 @@ export const EXTRA_ACTIONS: ExtraAction[] = [
   { id: "jump-back", keys: ["ctrl+o"], label: "jump back", group: "move" },
   { id: "jump-forward", keys: ["ctrl+i"], label: "jump forward", group: "move" },
   { id: "focus", keys: ["Z"], label: "focus one hunk", group: "view" },
+  { id: "outline", keys: ["O"], label: "toggle the file outline", group: "view" },
+  { id: "commits", keys: [":commits"], label: "review commit by commit", group: "review" },
+  { id: "history", keys: ["g h"], label: "file history", group: "file" },
+  { id: "blame", keys: ["B"], label: "toggle blame", group: "view" },
+  { id: "quickfix", keys: ["ctrl+q"], label: "list every open item", group: "review" },
+  { id: "bulk", keys: ["space"], label: "select a file for bulk actions", group: "file" },
   { id: "next-hunk", keys: ["]h"], label: "next hunk", group: "move" },
   { id: "prev-hunk", keys: ["[h"], label: "previous hunk", group: "move" },
 ]

@@ -227,27 +227,25 @@ reconnect (workstream 31/36 territory); `--exclude` on the CLI replaces config
 excludes by design; two weak tests were strengthened.
 
 
-## Wiring audit (after wave 10)
+## Wiring audit (after integration A and B)
 
-Fully wired (38): loader, render cache, taxonomy, opencode send/list, CLI/config,
+Wired (44): loader, render cache, taxonomy, opencode send/list, CLI/config,
 search, theme, syntax, budget, checklist, selection, export, state v2, counts,
 side-by-side/wrap/mouse, GitHub PR, docs/CI, analytics, playlist, risk, notes,
 operators, focus, comment ops, cache, macros, commands, bulk, quickfix, blame,
 history, resolver `g d`, ignore-whitespace, tickets, GitLab MR, clipboard/stdin,
-safety, fuzz/snapshots, packaging.
+safety, fuzz/snapshots, packaging, binary/submodule metadata, moved lines,
+outline, commit-by-commit, streaming reload.
 
-Partial (6): custom keymap JSON (validated, dispatch fixed), memory unload plan
-(report only), `g e` editor handoff, whitespace marks, outline (model only),
-large-diff fold (limit wired, fold not).
+Partial (5): custom keymap JSON (validated, dispatch still fixed), memory unload
+plan (report only), `g e` editor handoff, whitespace marks (filter only),
+large-diff fold (10k limit wired, fold not).
 
-Library-only (6): diff-quality extras (char runs, moved lines, function context),
-streaming reload, background indexer, binary/image description, submodule range,
-commit-by-commit mode.
+Library-only (1): background indexer (`src/worker/indexer.ts`). Its query path
+duplicates `src/search.ts`, which already runs in 16 ms on 48k lines, so it was
+not forced into the keystroke path.
 
-Final integration wave: surface binary, submodule, diff-quality, then outline,
-commits, indexer and streaming.
-
-## Definition of 100x
+## Definition of 100x## Definition of 100x
 
 Not a claim about speed. A claim about surface area and effectiveness:
 
