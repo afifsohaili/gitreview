@@ -29,6 +29,7 @@ const C = {
   comment: "#c9a86a",
   selected: "#1b2430",
   error: "#f28b93",
+  panel: "#11151a",
 }
 
 /** Span props are missing from @opentui/solid 0.3.1's types; this is the one place that is cast. */
@@ -486,6 +487,11 @@ export function App(props: AppProps) {
   })
 
   const shownRows = createMemo(() => rows().slice(top(), top() + view()))
+  const shownSessions = createMemo(() => {
+    const size = 9
+    const start = Math.max(0, Math.min(pickCursor() - 4, Math.max(0, sessions().length - size)))
+    return { list: sessions().slice(start, start + size), start }
+  })
 
   return (
     <box flexDirection="column" width="100%" height="100%">
@@ -581,6 +587,7 @@ export function App(props: AppProps) {
           border
           borderStyle="single"
           borderColor={C.accent}
+          backgroundColor={C.panel}
           title={` comment ${currentFile()?.path}:${numberOf(composer()!.line)} `}
           flexDirection="column"
         >
@@ -605,16 +612,20 @@ export function App(props: AppProps) {
           border
           borderStyle="single"
           borderColor={C.accent}
-          title=" opencode session "
+          backgroundColor={C.panel}
+          title={` opencode session · ${sessions().length} root${sessions().length === 1 ? "" : "s"} `}
           flexDirection="column"
         >
           <Show when={!loadingSessions()} fallback={<text fg={C.muted}>loading sessions…</text>}>
             <Show when={sessions().length > 0} fallback={<text fg={C.muted}>{error() || "no sessions in this repo"}</text>}>
-              <For each={sessions().slice(0, 10)}>
+              <For each={shownSessions().list}>
                 {(item, index) => (
-                  <text wrapMode="none" bg={index() === pickCursor() ? C.selected : undefined}>
-                    <Span fg={index() === pickCursor() ? C.accent : C.text}>
-                      {index() === pickCursor() ? "▸ " : "  "}
+                  <text
+                    wrapMode="none"
+                    bg={shownSessions().start + index() === pickCursor() ? C.selected : undefined}
+                  >
+                    <Span fg={shownSessions().start + index() === pickCursor() ? C.accent : C.text}>
+                      {shownSessions().start + index() === pickCursor() ? "▸ " : "  "}
                       {sessionLabel(item)}
                     </Span>
                     <Span fg={C.dim}> {item.id}</Span>
