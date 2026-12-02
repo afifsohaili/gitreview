@@ -74,6 +74,6 @@ export async function main(argv: string[]): Promise<void> {
         state={state}
       />
     ),
-    { exitOnCtrlC: false },
+    { exitOnCtrlC: false, openConsoleOnError: false },
   )
 }
