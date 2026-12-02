@@ -1,6 +1,7 @@
 import type { DiffFile, DiffLine, Side } from "../types"
 import type { Comment } from "../comments"
 import { CHAR_DIFF_CAP, changeRuns, charRuns, movedLines, type Run } from "../highlight"
+import { estimatePairBytes, estimateRowsBytes } from "./memory"
 
 export type Row =
   | { kind: "hunk"; header: string }
@@ -88,17 +89,39 @@ export function maxLineWidth(file: DiffFile | undefined): number {
 }
 
 const EMPTY_ROWS: Row[] = []
-const ROW_LIMIT = 256
-const PAIR_LIMIT = 4000
+export const DEFAULT_ROW_BUDGET_BYTES = 64 * 1024 * 1024
+export const MIN_ROW_BUDGET_BYTES = 1024 * 1024
+const DEFAULT_PAIR_LIMIT = 4000
 
-export type RowCacheStats = { rows: number; pairs: number }
+export type RowCacheOptions = { rowBudgetBytes?: number; pairLimit?: number }
+
+export type RowCacheStats = { rows: number; pairs: number; rowsBytes: number; pairsBytes: number }
 
 export type RowCache = {
   rowsForFile: (file: DiffFile | undefined, comments: Comment[]) => Row[]
   movedLineKeys: (file: DiffFile | undefined) => MovedLineKeys
   maxLineWidth: (file: DiffFile | undefined) => number
   stats: () => RowCacheStats
+  evictExcept: (paths: string[]) => void
+  setBudget: (bytes: number) => number
   clear: () => void
+}
+
+function clampBudget(bytes: number): number {
+  if (!Number.isFinite(bytes)) return MIN_ROW_BUDGET_BYTES
+  return Math.max(MIN_ROW_BUDGET_BYTES, Math.floor(bytes))
+}
+
+function checkedPairLimit(limit: number): number {
+  if (!Number.isInteger(limit) || limit < 1) {
+    throw new Error(`pair limit must be a positive integer, got ${limit}`)
+  }
+  return limit
+}
+
+function pathOfRowKey(key: string): string {
+  const at = key.indexOf("\u0000")
+  return at < 0 ? key : key.slice(0, at)
 }
 
 function revisionOf(file: DiffFile): string {
@@ -141,13 +164,34 @@ function revisionOf(file: DiffFile): string {
  * Solid can skip the subtree. Word runs get their own bounded LRU because a
  * comment edit rebuilds the rows while the diff text is unchanged.
  */
-export function createRowCache(): RowCache {
+export function createRowCache(options: RowCacheOptions = {}): RowCache {
+  let budgetBytes = clampBudget(options.rowBudgetBytes ?? DEFAULT_ROW_BUDGET_BYTES)
+  const pairLimit = checkedPairLimit(options.pairLimit ?? DEFAULT_PAIR_LIMIT)
   let rows = new Map<string, Row[]>()
+  let rowSizes = new Map<string, number>()
+  let rowsBytes = 0
   let pairs = new Map<string, [Run[], Run[]]>()
+  let pairSizes = new Map<string, number>()
+  let pairsBytes = 0
   let widths = new WeakMap<DiffFile, number>()
   let revisions = new WeakMap<DiffFile, string>()
   let moves = new WeakMap<DiffFile, MovedLineKeys>()
   let signatures = new WeakMap<Comment[], Map<string, string>>()
+
+  const dropRow = (key: string): void => {
+    const bytes = rowSizes.get(key)
+    if (bytes !== undefined) rowsBytes -= bytes
+    rowSizes.delete(key)
+    rows.delete(key)
+  }
+
+  const enforceRowBudget = (): void => {
+    while (rowsBytes > budgetBytes && rows.size > 1) {
+      const oldest = rows.keys().next().value
+      if (oldest === undefined) break
+      dropRow(oldest)
+    }
+  }
 
   const revisionFor = (file: DiffFile): string => {
     const hit = revisions.get(file)
@@ -183,9 +227,16 @@ export function createRowCache(): RowCache {
     }
     const value = pairRuns(before, after)
     pairs.set(key, value)
-    if (pairs.size > PAIR_LIMIT) {
+    const bytes = estimatePairBytes(value)
+    pairSizes.set(key, bytes)
+    pairsBytes += bytes
+    while (pairs.size > pairLimit) {
       const oldest = pairs.keys().next().value
-      if (oldest !== undefined) pairs.delete(oldest)
+      if (oldest === undefined) break
+      const evicted = pairSizes.get(oldest)
+      if (evicted !== undefined) pairsBytes -= evicted
+      pairSizes.delete(oldest)
+      pairs.delete(oldest)
     }
     return value
   }
@@ -202,10 +253,10 @@ export function createRowCache(): RowCache {
       }
       const built = buildRows(file, comments, cachedRuns)
       rows.set(key, built)
-      if (rows.size > ROW_LIMIT) {
-        const oldest = rows.keys().next().value
-        if (oldest !== undefined) rows.delete(oldest)
-      }
+      const bytes = estimateRowsBytes(built)
+      rowSizes.set(key, bytes)
+      rowsBytes += bytes
+      enforceRowBudget()
       return built
     },
 
@@ -228,12 +279,29 @@ export function createRowCache(): RowCache {
     },
 
     stats() {
-      return { rows: rows.size, pairs: pairs.size }
+      return { rows: rows.size, pairs: pairs.size, rowsBytes, pairsBytes }
+    },
+
+    evictExcept(paths) {
+      const keep = new Set(paths)
+      for (const key of [...rows.keys()]) {
+        if (!keep.has(pathOfRowKey(key))) dropRow(key)
+      }
+    },
+
+    setBudget(bytes) {
+      budgetBytes = clampBudget(bytes)
+      enforceRowBudget()
+      return budgetBytes
     },
 
     clear() {
       rows = new Map()
+      rowSizes = new Map()
+      rowsBytes = 0
       pairs = new Map()
+      pairSizes = new Map()
+      pairsBytes = 0
       widths = new WeakMap()
       revisions = new WeakMap()
       moves = new WeakMap()
