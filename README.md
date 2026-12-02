@@ -134,6 +134,12 @@ opens the same list as a searchable overlay; `:` opens the command palette.
 | `W` | toggle line wrapping | view |
 | `E` | export review as markdown | review |
 | `ctrl+g` | submit review to GitHub | review |
+| `y` | yank path:line | move |
+| `Y` | yank the file path | move |
+| `]g` | next playlist file | file |
+| `[g` | previous playlist file | file |
+|  | sort the tree by risk | view |
+| `X` | files without a test change | review |
 <!-- KEYMAP:END -->
 
 Uppercase is a different action: `s` sends everything queued, `S` sends one;

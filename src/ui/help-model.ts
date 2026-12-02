@@ -47,6 +47,12 @@ export const EXTRA_ACTIONS: ExtraAction[] = [
   { id: "wrap", keys: ["W"], label: "toggle line wrapping", group: "view" },
   { id: "export", keys: ["E"], label: "export review as markdown", group: "review" },
   { id: "github", keys: ["ctrl+g"], label: "submit review to GitHub", group: "review" },
+  { id: "yank", keys: ["y"], label: "yank path:line", group: "move" },
+  { id: "yank-file", keys: ["Y"], label: "yank the file path", group: "move" },
+  { id: "playlist-next", keys: ["]g"], label: "next playlist file", group: "file" },
+  { id: "playlist-prev", keys: ["[g"], label: "previous playlist file", group: "file" },
+  { id: "risk-sort", keys: [], label: "sort the tree by risk", group: "view" },
+  { id: "test-gaps", keys: ["X"], label: "files without a test change", group: "review" },
 ]
 
 const GROUP_OF: Record<ActionId, HelpGroup> = {

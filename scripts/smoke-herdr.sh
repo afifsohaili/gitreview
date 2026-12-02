@@ -42,6 +42,12 @@ herdr pane wait-output "$pane" --match "target" --source visible --timeout 30000
 
 expect "files ·" "first frame and footer"
 expect "budget" "review budget is in the footer"
+screen | grep -qE "min left|done" || fail "the playlist finish estimate is missing"
+echo "ok: playlist finish estimate"
+
+send X
+screen | grep -qE "without tests|has a test change" || fail "X does not report test gaps"
+echo "ok: X reports test gaps"
 
 before=$(screen | grep -oE 'files · [0-9]+/[0-9]+' | head -1)
 send j j j

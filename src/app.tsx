@@ -47,7 +47,18 @@ import {
 } from "./ui/components"
 import { commentIndex, createRowCache, numberOf, sideOf, type LineRow } from "./review/model"
 import { rangeLoc, selectionRange, validateSelection, type SelectionFailure } from "./review/selection"
-import { budgetState, chunkPlan, elapsed, inspectionRate, reviewSize } from "./review/budget"
+import { budgetState, chunkPlan, elapsed, fileSize, inspectionRate, reviewSize } from "./review/budget"
+import {
+  buildPlaylist,
+  describeProgress,
+  estimateMinutes,
+  nextInPlaylist,
+  playlistProgress,
+  previousInPlaylist,
+} from "./review/playlist"
+import { rankByRisk, riskLabel, riskScore, testGaps } from "./review/risk"
+import { NOTE_PATH, notesFor, notesPrompt, readNotesFile } from "./review/notes"
+import { appendSample, sampleFrom } from "./review/analytics"
 import { BudgetLine, BudgetPanel } from "./ui/budget"
 import { ComposerOverlay, FilterOverlay, GoToOverlay, PickerOverlay, SearchOverlay } from "./ui/overlays"
 import { SelectionBar } from "./ui/selection"
@@ -151,12 +162,17 @@ export function App(props: AppProps) {
   const [paletteQuery, setPaletteQuery] = createSignal("")
   const [paletteCursor, setPaletteCursor] = createSignal(0)
   const [count, setCount] = createSignal(0)
+  const [riskSort, setRiskSort] = createSignal(false)
+  const [notes, setNotes] = createSignal<ReturnType<typeof readNotesFile>["notes"]>([])
   const [split, setSplit] = createSignal(false)
   const [wrap, setWrap] = createSignal(false)
   const [dragAnchor, setDragAnchor] = createSignal<number | null>(null)
 
   let watcher: ReturnType<typeof watch> | null = null
   let watchTimer: ReturnType<typeof setTimeout> | null = null
+  const fileMs = new Map<string, number>()
+  let fileSince = Date.now()
+  let lastPath = props.initialFiles[0]?.path ?? ""
 
   const view = () => Math.max(4, dimensions().height - 6)
   const treeWidth = () => Math.min(42, Math.max(26, Math.floor(dimensions().width * 0.3)))
@@ -176,7 +192,12 @@ export function App(props: AppProps) {
       filterSource(),
     ),
   )
-  const tree = createMemo(() => buildTree(files(), collapsed()))
+  const tree = createMemo(() =>
+    buildTree(
+      riskSort() ? rankByRisk(files(), { diffPaths: allFiles().map((file) => file.path) }) : files(),
+      collapsed(),
+    ),
+  )
   const currentFile = createMemo(() => files().find((file) => file.path === currentPath()) ?? files()[0])
   const language = createMemo(() => languageForPath(currentFile()?.path ?? ""))
   const maxLine = createMemo(() => rowCache.maxLineWidth(currentFile()))
@@ -214,6 +235,19 @@ export function App(props: AppProps) {
     ),
   )
   const nextChunk = createMemo(() => budgetChunks()[0] ?? null)
+
+  const playlist = createMemo(() => buildPlaylist(files(), reviewed(), {}))
+  const playlistState = createMemo(() => playlistProgress(playlist(), reviewed()))
+  const playlistLine = createMemo(() =>
+    describeProgress(playlistState(), estimateMinutes(playlistState().remainingLoc)),
+  )
+  const gaps = createMemo(() => testGaps(allFiles()))
+  const currentRisk = createMemo(() =>
+    riskScore(currentFile() ?? { path: "", oldPath: "", status: "modified", additions: 0, deletions: 0, hunks: [], binary: false }, {
+      diffPaths: allFiles().map((file) => file.path),
+    }),
+  )
+  const currentNote = createMemo(() => notesFor(notes(), currentFile()?.path ?? ""))
 
   const markReviewed = () => {
     const file = currentFile()
@@ -262,6 +296,10 @@ export function App(props: AppProps) {
     { id: "export-json", label: "export review as JSON", keys: "E" },
     { id: "help", label: "show every key", keys: "?" },
     { id: "github", label: "submit review to GitHub", keys: "ctrl+g" },
+    { id: "playlist-next", label: "next file in the review playlist", keys: "]g" },
+    { id: "playlist-prev", label: "previous file in the review playlist", keys: "[g" },
+    { id: "risk-sort", label: "sort the tree by risk", keys: "" },
+    { id: "test-gaps", label: "list changed files without a test change", keys: "X" },
     { id: "quit", label: "save and quit", keys: "q" },
   ]
   const helpList = createMemo(() => filterHelp(helpEntries(), helpQuery()))
@@ -331,6 +369,30 @@ export function App(props: AppProps) {
       case "github":
         void submitGithub()
         return
+      case "playlist-next": {
+        const entry = nextInPlaylist(playlist(), currentPath(), reviewed())
+        if (entry) selectFile(entry.path)
+        return
+      }
+      case "playlist-prev": {
+        const entry = previousInPlaylist(playlist(), currentPath(), reviewed())
+        if (entry) selectFile(entry.path)
+        return
+      }
+      case "risk-sort":
+        setRiskSort((value) => !value)
+        return setStatus(riskSort() ? "tree sorted by risk" : "tree sorted by path")
+      case "test-gaps": {
+        const list = gaps()
+        return setStatus(
+          list.length === 0
+            ? "every changed source file has a test change"
+            : `${list.length} file${list.length === 1 ? "" : "s"} without a test change: ${list
+                .slice(0, 3)
+                .map((gap) => gap.source)
+                .join(", ")}`,
+        )
+      }
       case "help":
         return setHelpOpen(true)
       case "quit":
@@ -378,8 +440,16 @@ export function App(props: AppProps) {
     if (cursor() > top() + view() - 1) setCursor(top() + view() - 1)
   }
 
+  const trackTime = () => {
+    const now = Date.now()
+    if (lastPath) fileMs.set(lastPath, (fileMs.get(lastPath) ?? 0) + Math.max(0, now - fileSince))
+    fileSince = now
+    lastPath = currentPath()
+  }
+
   const selectFile = (path: string) => {
     if (path === currentPath()) return
+    trackTime()
     setCurrentPath(path)
     setCursor(0)
     setTop(0)
@@ -668,7 +738,19 @@ export function App(props: AppProps) {
     try {
       const prompt = buildPrompt(list, { base: props.base, fileCount: files().length })
       const checklistText = checklistPrompt(checklist())
-      await sendPrompt(target.id, checklistText ? `${prompt}\nChecklist\n${checklistText}` : prompt)
+      const notesText = notesPrompt(notes(), { paths: files().map((file) => file.path) })
+      const gapList = gaps()
+      const gapText =
+        gapList.length > 0
+          ? `Missing test changes: ${gapList.map((gap) => gap.source).join(", ")}`
+          : ""
+      const blocks = [
+        prompt,
+        checklistText ? `Checklist\n${checklistText}` : "",
+        notesText ? `Author notes\n${notesText}` : "",
+        gapText,
+      ].filter(Boolean)
+      await sendPrompt(target.id, blocks.join("\n\n"))
       const ids = new Set(list.map((comment) => comment.id))
       setComments((all) => all.map((comment) => (ids.has(comment.id) ? { ...comment, status: "sent" } : comment)))
       persist()
@@ -732,8 +814,25 @@ export function App(props: AppProps) {
   const quit = () => {
     persist()
     watcher?.close()
-    renderer.destroy()
-    process.exit(0)
+    trackTime()
+    const commentCounts: Record<string, number> = {}
+    for (const comment of comments()) {
+      commentCounts[comment.path] = (commentCounts[comment.path] ?? 0) + 1
+    }
+    const sample = sampleFrom({
+      startedAt: startedAt(),
+      endedAt: Date.now(),
+      base: props.base,
+      files: allFiles().map((file) => ({ path: file.path, loc: fileSize(file) })),
+      fileMs: Object.fromEntries(fileMs),
+      comments: commentCounts,
+    })
+    void appendSample(sample)
+      .catch(() => undefined)
+      .finally(() => {
+        renderer.destroy()
+        process.exit(0)
+      })
   }
 
   usePaste((event: any) => {
@@ -1023,6 +1122,11 @@ export function App(props: AppProps) {
         const forward = pending() === "]"
         setPending("")
         if (name === "f" || name === "F") return moveFile(forward ? 1 : -1)
+        if (name === "g") {
+          const entry = nextInPlaylist(playlist(), currentPath(), reviewed())
+          if (entry) selectFile(entry.path)
+          return
+        }
         return
       }
       if (pending() === "z") {
@@ -1064,6 +1168,14 @@ export function App(props: AppProps) {
       }
       if (name === "n" || name === "N") return stepMatch(upper ? -1 : 1)
       if (name === "q") return quit()
+      if (name === "x" && upper) {
+        const list = gaps()
+        return setStatus(
+          list.length === 0
+            ? "every changed source file has a test change"
+            : `${list.length} without tests: ${list.slice(0, 3).map((gap) => gap.source).join(", ")}`,
+        )
+      }
       if (name === "j" || name === "down") return upper ? moveFile(takeCount()) : move(takeCount())
       if (name === "k" || name === "up") return upper ? moveFile(-takeCount()) : move(-takeCount())
       if (name === "g") return upper ? move(rows().length) : setPending("g")
@@ -1166,6 +1278,9 @@ export function App(props: AppProps) {
         colorDepth: detectColorDepth(process.env),
       }),
     )
+    const loadedNotes = readNotesFile(path.join(props.repo, NOTE_PATH))
+    setNotes(loadedNotes.notes)
+    if (loadedNotes.warnings.length > 0) setStatus(loadedNotes.warnings.join(" · "))
     const loaded = readChecklistFile(path.join(props.repo, CHECKLIST_PATH))
     setChecklist(loaded.items)
     if (loaded.warnings.length > 0) setStatus(loaded.warnings.join(" · "))
@@ -1262,6 +1377,10 @@ export function App(props: AppProps) {
               <Span fg={reviewed().has(currentFile()!.path) ? C.reviewed : C.muted}>
                 {reviewed().has(currentFile()!.path) ? "  reviewed" : ""}
               </Span>
+              <Span fg={C.muted}> {riskLabel(currentRisk().score)} risk</Span>
+              <Show when={currentNote()}>
+                <Span fg={C.comment}> · {currentNote().slice(0, 60)}</Span>
+              </Show>
             </Show>
           </text>
 
@@ -1325,7 +1444,7 @@ export function App(props: AppProps) {
             <Footer
               context={footerContext()}
               width={dimensions().width}
-              position={` ${Math.min(cursor() + 1, rows().length)}/${rows().length}`}
+              position={` ${Math.min(cursor() + 1, rows().length)}/${rows().length} · ${playlistLine()}`}
             />
           }
         >

@@ -196,6 +196,8 @@ App owner: 47.
 | 2 | `8df19e7` budget, `b60e1f6` checklist, `d3c2b49` theme, `df1d297` syntax, `c56233b` search | 190 → 337 | `t` opens budget, `H` toggles syntax (not `t`), `F` searches content, `n`/`N` step matches; checklist ticks are in-memory; search highlights by jumping, not painting |
 | 3 | `6859510` state, `396da36` export, `c6405d3` large-diff, `0847678` help, `a763071` selection | 337 → 468 | `?` help, `:` palette, `E` export, `V` range, `ctrl+y` suggestion; `t` budget panel now closes with esc; exports honour `GITREVIEW_EXPORT_DIR`; fold-unchanged and `sortByWeight` are tested but not yet wired; state writes version 2 |
 | 4 | `dd6e0c1` github, `730e2c3` keymap, `ff59f9f` diff-quality, `2ea9ace` docs, `55ae8bc` view, `6c6e612` pr cli, `84e6f6d` wiring | 468 → 618 | counts and Esc ladder wired; custom keymap JSON validated but dispatch still fixed; split cells are plain text; single-column wrap not wired; `ctrl+g` submits a PR review but no live PR was used in tests |
+| 5 | `b06f605` playlist, `75cbf66` analytics, `866b3b1` notes, `68785ce` risk, `587af88` operators, integration | 618 → 804 | playlist risk order uses its own heuristic until wave 6 wires `risk.ts`; notes come from `.gitreview/notes.md` only (PR body not merged); analytics append on quit, JSONL, capped 500; `X` shows test gaps, palette toggles risk sort; yank writes the status payload, OSC52 not wired |
+
 
 
 ### Wave-one findings and fixes
