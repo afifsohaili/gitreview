@@ -4,6 +4,11 @@
 # On a verification failure the merge is rolled back and the script stops.
 set -euo pipefail
 
+if [ -n "$(git status --porcelain)" ]; then
+  echo "!! working tree is dirty; commit or stash before merging" >&2
+  exit 1
+fi
+
 if [ "$#" -eq 0 ]; then
   echo "usage: scripts/merge-wave.sh <branch> [branch...]" >&2
   exit 2
