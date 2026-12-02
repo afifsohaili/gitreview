@@ -125,11 +125,11 @@ import {
 import { bulkMarkReviewed, bulkSend, checkBulk, togglePath, type Selection } from "./review/bulk"
 import { ComposerOverlay, FilterOverlay, GoToOverlay, PickerOverlay, SearchOverlay } from "./ui/overlays"
 import { SelectionBar } from "./ui/selection"
+import { copyText, detectMultiplexer } from "./clipboard"
 import {
   deleteCommentsInRange,
   operatorSummary,
   operatorTarget,
-  osc52Sequence,
   parseOperator,
   yankPayload,
 } from "./ui/operators"
@@ -1155,14 +1155,16 @@ export function App(props: AppProps) {
   }
 
   const writeYank = (payload: string, summary: string) => {
-    const sequence = osc52Sequence(payload, process.env, Boolean(process.stdout.isTTY))
-    if (sequence) {
-      process.stdout.write(sequence)
-      return setStatus(`${summary} · copied`)
-    }
+    const multiplexer = detectMultiplexer(process.env)
+    const result = copyText(payload, {
+      tmux: multiplexer.tmux,
+      screen: multiplexer.screen,
+      write: process.stdout.isTTY ? (sequence: string) => process.stdout.write(sequence) : undefined,
+    })
+    if (result.ok) return setStatus(`${summary} · copied ${formatBytes(result.bytes)}`)
     const file = path.join(stateDir(), "yank.txt")
     void Bun.write(file, payload).then(
-      () => setStatus(`${summary} · no OSC52 · ${payload.replace(/\n/g, " ⏎ ")} · wrote ${file}`),
+      () => setStatus(`${summary} · ${result.reason} · wrote ${file}`),
       (caught) =>
         setError(`yank: cannot write ${file} (${(caught as Error).message}); copy the status line by hand`),
     )
