@@ -28,6 +28,8 @@ cleanup() {
   [ -n "${whitespace_dir:-}" ] && rm -rf "$whitespace_dir"
   [ -n "${fold_tab:-}" ] && herdr tab close "$fold_tab" >/dev/null 2>&1 || true
   [ -n "${fold_dir:-}" ] && rm -rf "$fold_dir"
+  [ -n "${editor_tab:-}" ] && herdr tab close "$editor_tab" >/dev/null 2>&1 || true
+  [ -n "${editor_state_dir:-}" ] && rm -rf "$editor_state_dir"
 }
 trap cleanup EXIT
 
@@ -330,7 +332,7 @@ fold_label="smoke-fold-$(date +%s)"
 fold_created=$(herdr tab create --workspace "$HERDR_WORKSPACE_ID" --label "$fold_label" --cwd "$fold_repo" --no-focus)
 fold_tab=$(jq -r '.result.tab.tab_id' <<<"$fold_created")
 pane=$(jq -r '.result.root_pane.pane_id' <<<"$fold_created")
-herdr pane run "$pane" "clear; GITREVIEW_STATE_DIR=$fold_state_dir bun run $repo/bin/gitreview.ts HEAD" >/dev/null
+herdr pane run "$pane" "clear; GITREVIEW_EDITOR=/usr/bin/true GITREVIEW_STATE_DIR=$fold_state_dir bun run $repo/bin/gitreview.ts HEAD" >/dev/null
 herdr pane wait-output "$pane" --match "target" --source visible --timeout 30000 >/dev/null \
   || fail "the fold pane never painted its footer"
 expect "files ·" "the fold pane paints"
@@ -349,6 +351,10 @@ expect "folds cleared" "zc clears the current file's folds"
 screen | grep -qE '[0-9]+ hidden line' || fail "zc did not collapse the fold again"
 echo "ok: zc restores the fold row"
 
+send g
+send e
+expect "nothing to open on this line" "g e on a fold row says there is nothing to open"
+
 send F
 type_text "line 07"
 send return
@@ -357,6 +363,30 @@ send n
 expect "long.ts:7" "search jumps to the line hidden by a fold"
 screen | grep -q "line 07" || fail "the search jump did not open the fold hiding the match"
 echo "ok: search opens the fold hiding the match"
+pane=$main_pane
+
+editor_state_dir=$(mktemp -d)
+editor_label="smoke-editor-$(date +%s)"
+editor_created=$(herdr tab create --workspace "$HERDR_WORKSPACE_ID" --label "$editor_label" --cwd "$repo" --no-focus)
+editor_tab=$(jq -r '.result.tab.tab_id' <<<"$editor_created")
+pane=$(jq -r '.result.root_pane.pane_id' <<<"$editor_created")
+herdr pane run "$pane" "clear; GITREVIEW_EDITOR=/usr/bin/true GITREVIEW_STATE_DIR=$editor_state_dir bun run bin/gitreview.ts $base" >/dev/null
+herdr pane wait-output "$pane" --match "target" --source visible --timeout 30000 >/dev/null \
+  || fail "the editor pane never painted its footer"
+expect "files ·" "the editor pane paints"
+send j
+send j
+send g
+send e
+herdr pane wait-output "$pane" --match "editor exited" --source visible --timeout 20000 >/dev/null \
+  || fail "g e did not report the editor exit"
+echo "ok: g e reports editor exited"
+expect "files ·" "the footer still paints after the editor exits"
+editor_before=$(pos)
+send j
+editor_after=$(pos)
+[ "$editor_before" != "$editor_after" ] || fail "the TUI stopped responding after the editor exited"
+echo "ok: keys still move after the editor exits"
 pane=$main_pane
 
 keymap_config=$(mktemp)

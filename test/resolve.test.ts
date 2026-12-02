@@ -1,13 +1,17 @@
 import { describe, expect, it } from "bun:test"
 import {
   editorCommand,
+  editorFromEnv,
+  editorTarget,
   importsInFile,
   openInEditor,
   parseImports,
   resolveImportsInDiff,
   resolveSpecifier,
+  spawnInheritedEditor,
   type EditorRun,
 } from "../src/resolve"
+import type { FoldedRow } from "../src/review/model"
 import type { DiffFile, DiffLine } from "../src/types"
 
 function diffFile(path: string, lines: { kind: "context" | "add" | "del"; text: string }[]): DiffFile {
@@ -355,6 +359,112 @@ describe("editorCommand", () => {
       file: "hx",
       args: ["src/café.ts:2:3"],
     })
+  })
+})
+
+describe("editorFromEnv", () => {
+  it("prefers GITREVIEW_EDITOR over VISUAL and EDITOR", () => {
+    expect(editorFromEnv({ GITREVIEW_EDITOR: "nvim", VISUAL: "code", EDITOR: "vi" })).toEqual({
+      ok: true,
+      editor: "nvim",
+      source: "GITREVIEW_EDITOR",
+    })
+  })
+
+  it("prefers VISUAL over EDITOR when GITREVIEW_EDITOR is unset", () => {
+    expect(editorFromEnv({ VISUAL: "code", EDITOR: "vi" })).toEqual({
+      ok: true,
+      editor: "code",
+      source: "VISUAL",
+    })
+  })
+
+  it("uses EDITOR when the two higher variables are unset", () => {
+    expect(editorFromEnv({ EDITOR: "hx" })).toEqual({ ok: true, editor: "hx", source: "EDITOR" })
+  })
+
+  it("falls back to vi when no editor variable is set", () => {
+    expect(editorFromEnv({})).toEqual({ ok: true, editor: "vi", source: "fallback" })
+  })
+
+  it("trims surrounding whitespace from a value that carries flags", () => {
+    expect(editorFromEnv({ GITREVIEW_EDITOR: "  code --wait  " })).toEqual({
+      ok: true,
+      editor: "code --wait",
+      source: "GITREVIEW_EDITOR",
+    })
+  })
+
+  it("rejects an empty GITREVIEW_EDITOR instead of falling through to VISUAL", () => {
+    const choice = editorFromEnv({ GITREVIEW_EDITOR: "", VISUAL: "code" })
+    expect(choice.ok).toBe(false)
+    if (choice.ok) return
+    expect(choice.code).toBe("empty-editor")
+    expect(choice.message).toContain("GITREVIEW_EDITOR")
+    expect(choice.message).toContain("empty")
+  })
+
+  it("rejects a whitespace-only VISUAL and names the variable", () => {
+    const choice = editorFromEnv({ VISUAL: "   ", EDITOR: "vi" })
+    expect(choice.ok).toBe(false)
+    if (choice.ok) return
+    expect(choice.code).toBe("empty-editor")
+    expect(choice.message).toContain("VISUAL")
+  })
+
+  it("does not treat a missing variable as empty", () => {
+    expect(editorFromEnv({ VISUAL: undefined, EDITOR: "vi" })).toEqual({
+      ok: true,
+      editor: "vi",
+      source: "EDITOR",
+    })
+  })
+})
+
+describe("editorTarget", () => {
+  const file = diffFile("src/a.ts", [])
+
+  const lineRow = (line: DiffLine): FoldedRow => ({ kind: "line", line, runs: null, comments: [] })
+
+  it("returns the path and new-side line for an added line", () => {
+    const row = lineRow({ kind: "add", text: "x", oldNo: null, newNo: 7 })
+    expect(editorTarget(file, row)).toEqual({ path: "src/a.ts", line: 7 })
+  })
+
+  it("returns the new-side number for a context line", () => {
+    const row = lineRow({ kind: "context", text: "x", oldNo: 3, newNo: 9 })
+    expect(editorTarget(file, row)).toEqual({ path: "src/a.ts", line: 9 })
+  })
+
+  it("returns null for a deleted line", () => {
+    const row = lineRow({ kind: "del", text: "x", oldNo: 4, newNo: null })
+    expect(editorTarget(file, row)).toBeNull()
+  })
+
+  it("returns null for a fold row", () => {
+    expect(editorTarget(file, { kind: "fold", hidden: 12, afterLine: 3 })).toBeNull()
+  })
+
+  it("returns null for a hunk header row", () => {
+    expect(editorTarget(file, { kind: "hunk", header: "@@ -1 +1 @@" })).toBeNull()
+  })
+
+  it("returns null when there is no file or no row", () => {
+    expect(editorTarget(undefined, lineRow({ kind: "add", text: "x", oldNo: null, newNo: 1 }))).toBeNull()
+    expect(editorTarget(file, undefined)).toBeNull()
+  })
+})
+
+describe("spawnInheritedEditor", () => {
+  it("runs an absolute executable path and reports its exit code", async () => {
+    const result = await spawnInheritedEditor({ file: "/usr/bin/true", args: [] })
+    expect(result).toEqual({ code: 0, stderr: "" })
+  })
+
+  it("reports 127 for a missing absolute path", async () => {
+    const result = await spawnInheritedEditor({ file: "/nonexistent/gitreview-editor", args: [] })
+    expect(result.code).toBe(127)
+    expect(result.stderr).toContain("/nonexistent/gitreview-editor")
   })
 })
 
