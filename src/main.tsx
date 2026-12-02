@@ -4,6 +4,7 @@ import { App } from "./app"
 import { formatJson, formatStat, formatVersion, HELP, parseArgs, readVersion } from "./cli"
 import { ConfigError, loadConfig, resolveConfig, type ResolvedConfig } from "./config"
 import { loadDiff, repoRoot, resolveBase, type DiffOptions } from "./git"
+import { limitFiles } from "./diff"
 import { loadState } from "./state"
 
 export { HELP, parseArgs } from "./cli"
@@ -72,12 +73,14 @@ async function run(argv: string[]): Promise<number> {
   }
 
   const state = await loadState(repo)
+  const limited = limitFiles(files, 10_000)
+  const limitNote = limited.omitted > 0 ? `${limited.omitted} files omitted (limit)` : ""
   const props = {
     repo,
     base: diffBase,
     options,
-    initialFiles: files,
-    initialNote: note || `${files.length} files vs ${diffBase}`,
+    initialFiles: limited.files,
+    initialNote: [note, limitNote].filter(Boolean).join(" · ") || `${limited.files.length} files vs ${diffBase}`,
     state,
     noColor: !config.color || process.env.NO_COLOR !== undefined,
     theme: config.theme,

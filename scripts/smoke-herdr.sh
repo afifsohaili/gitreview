@@ -17,7 +17,7 @@ created=$(herdr tab create --workspace "$HERDR_WORKSPACE_ID" --label "$label" --
 tab=$(jq -r '.result.tab.tab_id' <<<"$created")
 pane=$(jq -r '.result.root_pane.pane_id' <<<"$created")
 
-cleanup() { herdr tab close "$tab" >/dev/null 2>&1 || true; }
+cleanup() { herdr tab close "$tab" >/dev/null 2>&1 || true; [ -n "${export_dir:-}" ] && rm -rf "$export_dir"; }
 trap cleanup EXIT
 
 screen() { herdr pane read "$pane" --source visible --lines 60 --format text; }
@@ -27,11 +27,16 @@ fail() {
   screen | tail -40 >&2
   exit 1
 }
-expect() { screen | grep -qF "$1" || fail "$2 (missing: $1)"; echo "ok: $2"; }
+expect() {
+  herdr pane wait-output "$pane" --match "$1" --source visible --timeout 4000 >/dev/null 2>&1 \
+    || fail "$2 (missing: $1)"
+  echo "ok: $2"
+}
 send() { herdr pane send-keys "$pane" "$@"; sleep 0.35; }
 type_text() { herdr pane send-text "$pane" "$1"; sleep 0.25; }
 
-herdr pane run "$pane" "clear; bun run bin/gitreview.ts $base" >/dev/null
+export_dir=$(mktemp -d)
+herdr pane run "$pane" "clear; GITREVIEW_EXPORT_DIR=$export_dir bun run bin/gitreview.ts $base" >/dev/null
 herdr pane wait-output "$pane" --match "target" --source visible --timeout 30000 >/dev/null \
   || fail "the TUI never painted its footer"
 
@@ -78,6 +83,22 @@ expect "files ·" "n jumps to the next match"
 
 send H
 expect "syntax off" "H toggles syntax highlighting"
+
+herdr pane send-text "$pane" "?"
+sleep 0.4
+expect "keys ·" "? opens the help overlay"
+send escape
+
+herdr pane send-text "$pane" ":"
+sleep 0.4
+expect "commands ·" ": opens the command palette"
+type_text "budget"
+send return
+expect "review budget" "the palette runs a command"
+send escape
+
+send E
+expect "wrote review-" "E exports the review"
 
 send q
 for _ in 1 2 3 4 5 6 7 8 9 10; do

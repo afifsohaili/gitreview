@@ -52,6 +52,18 @@ import { BudgetLine, BudgetPanel } from "./ui/budget"
 import { ComposerOverlay, FilterOverlay, GoToOverlay, PickerOverlay, SearchOverlay } from "./ui/overlays"
 import { SelectionBar } from "./ui/selection"
 import { findMatches, type SearchMatch } from "./search"
+import { HelpOverlay, filterHelp, helpEntries } from "./ui/help"
+import { Footer, type FooterContext } from "./ui/footer"
+import {
+  PaletteOverlay,
+  clampPaletteCursor,
+  movePaletteCursor,
+  paletteStart,
+  rankCommands,
+  type Command,
+} from "./ui/palette"
+import { exportFileName, toJson, toMarkdown } from "./export"
+import { limitFiles } from "./diff"
 
 export type AppProps = {
   repo: string
@@ -77,7 +89,7 @@ export function App(props: AppProps) {
   const [filterDraft, setFilterDraft] = createSignal("")
   const [searching, setSearching] = createSignal(false)
   const [searchDraft, setSearchDraft] = createSignal("")
-  const [searchQuery, setSearchQuery] = createSignal("")
+  const [searchQuery, setSearchQuery] = createSignal(props.state?.searchQuery ?? "")
   const [searchIndex, setSearchIndex] = createSignal(0)
   const [comments, setComments] = createSignal<Comment[]>(
     reanchor(props.state?.comments ?? [], props.initialFiles),
@@ -112,13 +124,19 @@ export function App(props: AppProps) {
   const [pickCursor, setPickCursor] = createSignal(0)
   const [loadingSessions, setLoadingSessions] = createSignal(false)
   const [watching, setWatching] = createSignal(false)
-  const [startedAt, setStartedAt] = createSignal(Date.now())
+  const [startedAt, setStartedAt] = createSignal(props.state?.startedAt ?? Date.now())
   const [now, setNow] = createSignal(Date.now())
   const [showBudget, setShowBudget] = createSignal(false)
-  const [syntaxOn, setSyntaxOn] = createSignal(true)
+  const [syntaxOn, setSyntaxOn] = createSignal(props.state?.syntax ?? true)
   const [checklist, setChecklist] = createSignal<ChecklistItem[]>([])
   const [checklistOpen, setChecklistOpen] = createSignal(false)
   const [checklistSelected, setChecklistSelected] = createSignal(0)
+  const [helpOpen, setHelpOpen] = createSignal(false)
+  const [helpQuery, setHelpQuery] = createSignal("")
+  const [helpCursor, setHelpCursor] = createSignal(0)
+  const [paletteOpen, setPaletteOpen] = createSignal(false)
+  const [paletteQuery, setPaletteQuery] = createSignal("")
+  const [paletteCursor, setPaletteCursor] = createSignal(0)
 
   let watcher: ReturnType<typeof watch> | null = null
   let watchTimer: ReturnType<typeof setTimeout> | null = null
@@ -175,10 +193,107 @@ export function App(props: AppProps) {
   )
   const nextChunk = createMemo(() => budgetChunks()[0] ?? null)
 
+  const markReviewed = () => {
+    const file = currentFile()
+    if (!file) return
+    const list = tree().filter((row): row is TreeFile => row.kind === "file")
+    const index = list.findIndex((row) => row.file.path === file.path)
+    const advanceTo = list[Math.min(list.length - 1, index + 1)]?.file.path
+    setReviewed((set) => {
+      const next = new Set(set)
+      if (next.has(file.path)) next.delete(file.path)
+      else next.add(file.path)
+      return next
+    })
+    persist()
+    if (advanceTo && advanceTo !== file.path) selectFile(advanceTo)
+  }
+
+  const COMMANDS: Command[] = [
+    { id: "budget", label: "toggle review budget", keys: "t" },
+    { id: "checklist", label: "toggle review checklist", keys: "ctrl+x" },
+    { id: "filter", label: "filter files by path", keys: "/" },
+    { id: "search", label: "search inside the diff", keys: "F" },
+    { id: "syntax", label: "toggle syntax highlighting", keys: "H" },
+    { id: "reviewed", label: "mark file reviewed", keys: "r" },
+    { id: "hide-reviewed", label: "hide reviewed files", keys: "v" },
+    { id: "noise", label: "hide lockfiles and docs", keys: "f" },
+    { id: "reload", label: "re-read the diff", keys: "R" },
+    { id: "watch", label: "watch the repository", keys: "w" },
+    { id: "export", label: "export review as markdown", keys: "E" },
+    { id: "export-json", label: "export review as JSON", keys: "E" },
+    { id: "help", label: "show every key", keys: "?" },
+    { id: "quit", label: "save and quit", keys: "q" },
+  ]
+  const helpList = createMemo(() => filterHelp(helpEntries(), helpQuery()))
+  const paletteMatches = createMemo(() => rankCommands(paletteQuery(), COMMANDS))
+  const paletteStartRow = createMemo(() => paletteStart(paletteCursor(), 10, paletteMatches().length))
+
+  const footerContext = (): FooterContext => {
+    if (composer()) return "comment"
+    if (filtering()) return "filter"
+    if (searching()) return "search"
+    if (picker()) return "picker"
+    if (checklistOpen()) return "checklist"
+    if (paletteOpen()) return "palette"
+    return "browse"
+  }
+
+  const exportReview = async (format: "markdown" | "json") => {
+    const opts = { base: props.base, fileCount: files().length }
+    const text = format === "json" ? toJson(comments(), opts) : toMarkdown(comments(), opts)
+    const name = exportFileName(format, props.base)
+    try {
+      await Bun.write(path.join(process.env.GITREVIEW_EXPORT_DIR ?? props.repo, name), text)
+      setStatus(`wrote ${name}`)
+    } catch (caught) {
+      setError((caught as Error).message)
+    }
+  }
+
+  const runCommand = (id: string) => {
+    setPaletteOpen(false)
+    switch (id) {
+      case "budget":
+        return setShowBudget((value) => !value)
+      case "checklist":
+        return setChecklistOpen((value) => !value)
+      case "filter":
+        setFiltering(true)
+        return setFilterDraft(pathFilter())
+      case "search":
+        setSearching(true)
+        return setSearchDraft(searchQuery())
+      case "syntax":
+        return setSyntaxOn((value) => !value)
+      case "reviewed":
+        return markReviewed()
+      case "hide-reviewed":
+        return setHideReviewed((value) => !value)
+      case "noise":
+        return setNoise((value) => !value)
+      case "reload":
+        void reload("reloaded")
+        return
+      case "watch":
+        return toggleWatch()
+      case "export":
+        void exportReview("markdown")
+        return
+      case "export-json":
+        void exportReview("json")
+        return
+      case "help":
+        return setHelpOpen(true)
+      case "quit":
+        return quit()
+    }
+  }
+
   const persist = () => {
     const target = session()
     void saveState({
-      version: 1,
+      version: 2,
       repo: props.repo,
       sessionId: target?.id,
       sessionTitle: target?.title,
@@ -188,6 +303,9 @@ export function App(props: AppProps) {
       noiseFilter: noise(),
       hideReviewed: hideReviewed(),
       pathFilter: pathFilter(),
+      startedAt: startedAt(),
+      searchQuery: searchQuery(),
+      syntax: syntaxOn(),
     })
   }
 
@@ -492,6 +610,53 @@ export function App(props: AppProps) {
       // Terminals disagree on shift: some report "J", some "j" with shift.
       const upper = key.shift === true || (typeof key.sequence === "string" && /^[A-Z]$/.test(key.sequence))
 
+      if (helpOpen()) {
+        if (name === "escape" || name === "q" || key.sequence === "?") {
+          setHelpOpen(false)
+          setHelpQuery("")
+          return
+        }
+        if (name === "j" || name === "down") return setHelpCursor((i) => Math.min(Math.max(0, helpList().length - 1), i + 1))
+        if (name === "k" || name === "up") return setHelpCursor((i) => Math.max(0, i - 1))
+        if (name === "backspace") return setHelpQuery((value) => value.slice(0, -1))
+        if (key.sequence && key.sequence.length === 1 && !key.ctrl && !key.meta) {
+          setHelpQuery((value) => value + key.sequence)
+        }
+        return
+      }
+
+      if (paletteOpen()) {
+        if (name === "escape" || key.sequence === ":") {
+          setPaletteOpen(false)
+          setPaletteQuery("")
+          return
+        }
+        if (name === "j" || name === "down" || (key.ctrl && name === "n")) {
+          return setPaletteCursor((i) => movePaletteCursor(i, 1, paletteMatches().length))
+        }
+        if (name === "k" || name === "up" || (key.ctrl && name === "p")) {
+          return setPaletteCursor((i) => movePaletteCursor(i, -1, paletteMatches().length))
+        }
+        if (name === "return") {
+          const chosen = paletteMatches()[paletteCursor()]
+          setPaletteQuery("")
+          setPaletteCursor(0)
+          if (chosen) runCommand(chosen.command.id)
+          else setPaletteOpen(false)
+          return
+        }
+        if (name === "backspace") {
+          setPaletteQuery((value) => value.slice(0, -1))
+          setPaletteCursor(0)
+          return
+        }
+        if (key.sequence && key.sequence.length === 1 && !key.ctrl && !key.meta) {
+          setPaletteQuery((value) => value + key.sequence)
+          setPaletteCursor(0)
+        }
+        return
+      }
+
       if (goTo()) {
         const move = (delta: number) => setGoCursor(Math.max(0, Math.min(goMatches().length - 1, goCursor() + delta)))
         if (name === "escape") {
@@ -644,6 +809,18 @@ export function App(props: AppProps) {
         return
       }
 
+      if (key.sequence === "?" || (name === "slash" && upper)) {
+        setHelpOpen(true)
+        setHelpQuery("")
+        setHelpCursor(0)
+        return
+      }
+      if (key.sequence === ":" || name === "colon") {
+        setPaletteOpen(true)
+        setPaletteQuery("")
+        setPaletteCursor(0)
+        return
+      }
       if (key.ctrl && name === "x") {
         setChecklistOpen((value) => !value)
         return
@@ -668,6 +845,14 @@ export function App(props: AppProps) {
         if (name === "j" || name === "down") return move(1)
         if (name === "k" || name === "up") return move(-1)
         if (name === "c" || name === "return") return openSelectionComposer()
+        return
+      }
+
+      if (name === "escape") {
+        if (showBudget()) {
+          setShowBudget(false)
+          return
+        }
         return
       }
 
@@ -762,6 +947,10 @@ export function App(props: AppProps) {
             ? `category ${categoryLabel(nextCategory(categoryOf(target)))}`
             : `severity ${nextSeverity(severityOf(target))}`,
         )
+      }
+      if (name === "e" && upper) {
+        void exportReview("markdown")
+        return
       }
       if (name === "o") return void openPicker()
       if (name === "r" || name === "R") {
@@ -938,9 +1127,11 @@ export function App(props: AppProps) {
         <Show
           when={error()}
           fallback={
-            <text wrapMode="none" fg={C.dim}>
-              j/k · ctrl+j/k file · ctrl+p go · / filter · c comment · a/A severity · s send · o · r · f · v · t budget · q
-            </text>
+            <Footer
+              context={footerContext()}
+              width={dimensions().width}
+              position={` ${Math.min(cursor() + 1, rows().length)}/${rows().length}`}
+            />
           }
         >
           <text wrapMode="none" fg={C.error}>
@@ -1054,6 +1245,26 @@ export function App(props: AppProps) {
 
       <Show when={checklistOpen()}>
         <ChecklistPanel items={checklist()} selected={checklistSelected()} width={dimensions().width} />
+      </Show>
+
+      <Show when={helpOpen()}>
+        <HelpOverlay
+          entries={helpEntries()}
+          width={dimensions().width}
+          height={dimensions().height}
+          query={helpQuery()}
+          cursor={helpCursor()}
+        />
+      </Show>
+
+      <Show when={paletteOpen()}>
+        <PaletteOverlay
+          query={paletteQuery()}
+          matches={paletteMatches().map((match) => match.command)}
+          cursor={paletteCursor()}
+          start={paletteStartRow()}
+          width={dimensions().width}
+        />
       </Show>
     </box>
   )
