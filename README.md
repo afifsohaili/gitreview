@@ -46,6 +46,7 @@ Vim-shaped, because a review is read with the hands already on `j`/`k`.
 | `0` | back to column 1 |
 | `J` `K` | next / previous file |
 | `zo` `zc` `za` | open / close / toggle the current file's directory |
+| `/` | filter the file list by a path regex (`.*test.*`, `^src/`, `lib/`); enter applies, esc reverts, an empty pattern clears |
 | `c` or `enter` | comment on the line under the cursor |
 | `dd` | delete the comment under the cursor |
 | `s` / `S` | send every queued comment / send this one |
@@ -56,6 +57,10 @@ Vim-shaped, because a review is read with the hands already on `j`/`k`.
 | `R` | re-read the diff |
 | `w` | watch the repo and re-read after edits |
 | `q` | save and quit |
+
+The path filter matches the whole path, directory included, case-insensitively.
+It applies as you type (the prompt shows the match count), refuses a pattern that
+does not compile, and is remembered with the rest of the state.
 
 Three rows of context stay around the cursor, as `scrolloff=3` does. The footer
 shows the cursor's row out of the file's rows (`28/62`), so a scroll is visible
@@ -81,8 +86,8 @@ the legacy `/message` shape on a 4xx. The service is discovered from
 
 ## State
 
-Comments, reviewed files, collapsed directories, the noise and reviewed toggles and
-the target session live in `~/.local/state/gitreview/<repo-slug>-<hash>.json`. Nothing is
+Comments, reviewed files, collapsed directories, the noise and reviewed toggles,
+the path filter and the target session live in `~/.local/state/gitreview/<repo-slug>-<hash>.json`. Nothing is
 written into the repository. A comment stores the quoted line as well as its
 number, so after the agent edits the file it is found again by text; if the line
 cannot be found it is shown as `detached`, never moved silently.

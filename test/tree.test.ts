@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { buildTree } from "../src/tree"
-import { applyNoiseFilter, applyReviewedFilter, isNoise } from "../src/filter"
+import { applyNoiseFilter, applyPathFilter, applyReviewedFilter, compilePathFilter, isNoise } from "../src/filter"
 import type { DiffFile } from "../src/types"
 
 const file = (path: string, additions = 1, deletions = 0): DiffFile => ({
@@ -80,5 +80,39 @@ describe("applyReviewedFilter", () => {
 
   it("empties the list when every file is reviewed", () => {
     expect(applyReviewedFilter(files, new Set(["a.ts", "b.ts", "c.ts"]), true)).toEqual([])
+  })
+})
+
+describe("path filter", () => {
+  const files = [
+    file("src/a.test.ts"),
+    file("src/b.ts"),
+    file("lib/c.test.tsx"),
+    file("docs/guide.md"),
+    file("tests/e2e.spec.ts"),
+  ]
+  const paths = (source: string) => applyPathFilter(files, source).map((f) => f.path)
+
+  it("matches anywhere in the path, directories included", () => {
+    expect(paths(".*test.*")).toEqual(["src/a.test.ts", "lib/c.test.tsx", "tests/e2e.spec.ts"])
+    expect(paths("^src/")).toEqual(["src/a.test.ts", "src/b.ts"])
+    expect(paths("lib/")).toEqual(["lib/c.test.tsx"])
+  })
+
+  it("ignores case unless the pattern asks otherwise", () => {
+    expect(paths("TEST")).toHaveLength(3)
+  })
+
+  it("shows everything when the pattern is empty", () => {
+    expect(paths("")).toHaveLength(5)
+  })
+
+  it("reports a pattern that does not compile, and shows everything while it does", () => {
+    expect(compilePathFilter("[")).toBeNull()
+    expect(paths("[")).toHaveLength(5)
+  })
+
+  it("finds nothing when nothing matches", () => {
+    expect(paths("nope")).toEqual([])
   })
 })

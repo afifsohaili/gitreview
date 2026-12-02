@@ -9,7 +9,7 @@ import { changeRuns, type Run } from "./highlight"
 import { sliceRuns, sliceText } from "./text"
 import { buildPrompt, makeComment, reanchor, type Comment } from "./comments"
 import { buildTree, type TreeRow } from "./tree"
-import { applyNoiseFilter, applyReviewedFilter } from "./filter"
+import { applyNoiseFilter, applyPathFilter, applyReviewedFilter, compilePathFilter } from "./filter"
 import { loadDiff, type DiffOptions } from "./git"
 import { listSessions, sendPrompt, sessionLabel, type Session } from "./opencode"
 import { saveState, type Persisted } from "./state"
@@ -142,6 +142,9 @@ export function App(props: AppProps) {
   const [allFiles, setAllFiles] = createSignal<DiffFile[]>(props.initialFiles)
   const [noise, setNoise] = createSignal(props.state?.noiseFilter ?? false)
   const [hideReviewed, setHideReviewed] = createSignal(props.state?.hideReviewed ?? false)
+  const [pathFilter, setPathFilter] = createSignal(props.state?.pathFilter ?? "")
+  const [filtering, setFiltering] = createSignal(false)
+  const [filterDraft, setFilterDraft] = createSignal("")
   const [comments, setComments] = createSignal<Comment[]>(
     reanchor(props.state?.comments ?? [], props.initialFiles),
   )
@@ -177,8 +180,13 @@ export function App(props: AppProps) {
   const contentWidth = () => Math.max(10, dimensions().width - treeWidth() - 4 - 9)
   const half = () => Math.max(1, Math.floor(view() / 2))
 
+  const filterSource = () => (filtering() ? filterDraft() : pathFilter())
+  const filterInvalid = () => filterSource().length > 0 && compilePathFilter(filterSource()) === null
   const files = createMemo(() =>
-    applyReviewedFilter(applyNoiseFilter(allFiles(), noise()), reviewed(), hideReviewed()),
+    applyPathFilter(
+      applyReviewedFilter(applyNoiseFilter(allFiles(), noise()), reviewed(), hideReviewed()),
+      filterSource(),
+    ),
   )
   const tree = createMemo(() => buildTree(files(), collapsed()))
   const currentFile = createMemo(() => files().find((file) => file.path === currentPath()) ?? files()[0])
@@ -236,6 +244,7 @@ export function App(props: AppProps) {
       collapsed: [...collapsed()],
       noiseFilter: noise(),
       hideReviewed: hideReviewed(),
+      pathFilter: pathFilter(),
     })
   }
 
@@ -256,6 +265,16 @@ export function App(props: AppProps) {
   const selectFile = (path: string) => {
     if (path === currentPath()) return
     setCurrentPath(path)
+    setCursor(0)
+    setTop(0)
+    setLeft(0)
+  }
+
+  const ensureSelection = () => {
+    const list = files()
+    if (list.some((file) => file.path === currentPath())) return
+    const first = tree().find((row): row is TreeFile => row.kind === "file")
+    setCurrentPath(first?.file.path ?? "")
     setCursor(0)
     setTop(0)
     setLeft(0)
@@ -434,6 +453,44 @@ export function App(props: AppProps) {
       // Terminals disagree on shift: some report "J", some "j" with shift.
       const upper = key.shift === true || (typeof key.sequence === "string" && /^[A-Z]$/.test(key.sequence))
 
+      if (filtering()) {
+        if (name === "escape") {
+          setFiltering(false)
+          setFilterDraft("")
+          setStatus("filter unchanged")
+          return
+        }
+        if (name === "return") {
+          if (filterInvalid()) return setStatus("invalid regex — fix it or press escape")
+          setFiltering(false)
+          setPathFilter(filterDraft().trim())
+          persist()
+          ensureSelection()
+          const source = filterDraft().trim()
+          return setStatus(source ? `filter /${source}/` : "filter cleared")
+        }
+        if (name === "backspace") {
+          setFilterDraft((value) => value.slice(0, -1))
+          ensureSelection()
+          return
+        }
+        if (key.ctrl && name === "u") {
+          setFilterDraft("")
+          ensureSelection()
+          return
+        }
+        if (name === "space") {
+          setFilterDraft((value) => value + " ")
+          ensureSelection()
+          return
+        }
+        if (key.sequence && key.sequence.length === 1 && !key.ctrl && !key.meta) {
+          setFilterDraft((value) => value + key.sequence)
+          ensureSelection()
+        }
+        return
+      }
+
       if (composer()) {
         if (name === "escape") return setComposer(null)
         if (name === "return") return saveComposer()
@@ -489,6 +546,11 @@ export function App(props: AppProps) {
       if (name === "pagedown") return move(view())
       if (name === "pageup") return move(-view())
 
+      if (name === "slash" || key.sequence === "/") {
+        setFiltering(true)
+        setFilterDraft(pathFilter())
+        return
+      }
       if (name === "q") return quit()
       if (name === "j" || name === "down") return upper ? moveFile(1) : move(1)
       if (name === "k" || name === "up") return upper ? moveFile(-1) : move(-1)
@@ -640,14 +702,14 @@ export function App(props: AppProps) {
             {watching() ? " · watch" : ""}
             {noise() ? " · noise hidden" : ""}
             {hideReviewed() ? " · reviewed hidden" : ""}
+            {pathFilter() ? ` · /${pathFilter()}/` : ""}
           </Span>
         </text>
         <Show
           when={error()}
           fallback={
             <text wrapMode="none" fg={C.dim}>
-              j/k · ctrl+f/b half · h/l scroll · gg/G · c comment · dd · s send · o session · r reviewed · zo/zc ·
-              f noise · v reviewed · R reload · q quit
+              j/k · ctrl+f/b · h/l · gg/G · / filter · c comment · dd · s send · o session · r · zo/zc · f · v · q
             </text>
           }
         >
@@ -659,6 +721,31 @@ export function App(props: AppProps) {
           {status()}
         </text>
       </box>
+
+      <Show when={filtering()}>
+        <box
+          position="absolute"
+          bottom={3}
+          left={treeWidth()}
+          right={1}
+          height={3}
+          border
+          borderStyle="single"
+          borderColor={filterInvalid() ? C.error : C.accent}
+          backgroundColor={C.panel}
+          title=" filter files by path regex "
+          flexDirection="column"
+        >
+          <text wrapMode="none">
+            <Span fg={C.accent}>{"/"}</Span>
+            <Span fg={C.text}>{filterDraft()}</Span>
+            <Span fg={C.accent}>▌</Span>
+            <Span fg={filterInvalid() ? C.error : C.dim}>
+              {filterInvalid() ? "  invalid regex" : `  ${files().length} match${files().length === 1 ? "" : "es"}`}
+            </Span>
+          </text>
+        </box>
+      </Show>
 
       <Show when={composer()}>
         <box

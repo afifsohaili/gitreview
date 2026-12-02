@@ -12,6 +12,7 @@ export type Persisted = {
   collapsed: string[]
   noiseFilter: boolean
   hideReviewed?: boolean
+  pathFilter?: string
 }
 
 export function stateFile(repo: string): string {
