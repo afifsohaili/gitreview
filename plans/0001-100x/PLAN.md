@@ -1,6 +1,6 @@
 # 0001 — gitreview 100x
 
-Status: in progress (wave 1 merged, wave 2 next)
+Status: complete — 50 workstreams merged, 49 wired, 1 library-only
 Owner: integration session
 Date: 2026-12-02
 
