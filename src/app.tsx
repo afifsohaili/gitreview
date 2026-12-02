@@ -56,6 +56,18 @@ import {
   playlistProgress,
   previousInPlaylist,
 } from "./review/playlist"
+import {
+  FOCUS_CONTEXT,
+  blockAt,
+  focusBounds,
+  focusLeave,
+  focusProgress,
+  focusQueue,
+  focusWindow,
+  hunkBlocks,
+  nextFocus,
+  previousFocus,
+} from "./review/focus"
 import { rankByRisk, riskLabel, riskScore, testGaps } from "./review/risk"
 import { NOTE_PATH, notesFor, notesPrompt, readNotesFile } from "./review/notes"
 import { appendSample, sampleFrom } from "./review/analytics"
@@ -99,6 +111,8 @@ export type AppProps = {
   pr?: string
   prEvent?: "COMMENT" | "APPROVE" | "REQUEST_CHANGES"
 }
+
+const EMPTY_SEEN: ReadonlySet<number> = new Set<number>()
 
 export function App(props: AppProps) {
   const renderer = useRenderer()
@@ -167,6 +181,9 @@ export function App(props: AppProps) {
   const [split, setSplit] = createSignal(false)
   const [wrap, setWrap] = createSignal(false)
   const [dragAnchor, setDragAnchor] = createSignal<number | null>(null)
+  const [focusMode, setFocusMode] = createSignal(false)
+  const [focusIndex, setFocusIndex] = createSignal(0)
+  const [seenHunks, setSeenHunks] = createSignal<Map<string, Set<number>>>(new Map())
 
   let watcher: ReturnType<typeof watch> | null = null
   let watchTimer: ReturnType<typeof setTimeout> | null = null
@@ -208,6 +225,78 @@ export function App(props: AppProps) {
   const commentCount = (path: string) => index().count(path)
 
   const rows = createMemo(() => rowCache.rowsForFile(currentFile(), comments()))
+
+  const focusBlocks = createMemo(() => hunkBlocks(rows()))
+  const focusIndexClamped = createMemo(() => {
+    const blocks = focusBlocks()
+    return blocks.length === 0 ? -1 : Math.min(Math.max(0, focusIndex()), blocks.length - 1)
+  })
+  const focusBlock = createMemo(() => focusBlocks()[focusIndexClamped()] ?? null)
+  const focusBoundsNow = createMemo(() => {
+    const block = focusBlock()
+    return block ? focusBounds(block, FOCUS_CONTEXT, rows().length) : null
+  })
+  const seenNow = createMemo<ReadonlySet<number>>(
+    () => seenHunks().get(currentFile()?.path ?? "") ?? EMPTY_SEEN,
+  )
+  const focusStats = createMemo(() => focusProgress(focusBlocks(), seenNow()))
+
+  const markSeen = (blockIndex: number) => {
+    const file = currentFile()?.path ?? ""
+    if (!file || blockIndex < 0) return
+    setSeenHunks((previous) => {
+      const current = previous.get(file)
+      if (current?.has(blockIndex)) return previous
+      const next = new Set<number>(current ?? [])
+      next.add(blockIndex)
+      const map = new Map(previous)
+      map.set(file, next)
+      return map
+    })
+  }
+
+  const toggleFocus = () => {
+    if (focusMode()) {
+      setFocusMode(false)
+      const stats = focusStats()
+      return setStatus(`focus off · ${stats.done}/${stats.total} hunks seen`)
+    }
+    const blocks = focusBlocks()
+    if (blocks.length === 0) return setStatus("no hunks to focus in this file")
+    const under = blockAt(blocks, cursor())
+    const target = under >= 0 ? under : (focusQueue(rows(), seenNow())[0] ?? 0)
+    const block = blocks[target]
+    const bounds = focusBounds(block, FOCUS_CONTEXT, rows().length)
+    setFocusIndex(target)
+    setFocusMode(true)
+    setCursor(block.start)
+    setTop(bounds.from)
+    setStatus(`focus on · ${target + 1}/${blocks.length} hunks · ]h next · [h previous`)
+  }
+
+  const stepFocus = (direction: 1 | -1) => {
+    const blocks = focusBlocks()
+    if (blocks.length === 0) return setStatus("no hunks to focus in this file")
+    const under = blockAt(blocks, cursor())
+    const at = focusMode() ? focusIndexClamped() : Math.max(0, under)
+    const seen = focusLeave(blocks, seenNow(), at, cursor())
+    const queue = focusQueue(rows(), seen)
+    const next = direction === 1 ? nextFocus(queue, at) : previousFocus(queue, at)
+    if (next === null) return setStatus("every hunk in this file is seen")
+    if (next === at) {
+      markSeen(at)
+      return setStatus("every hunk in this file is seen")
+    }
+    const block = blocks[next]
+    const left = focusLeave(blocks, seen, at, block.start)
+    if (left !== seenNow()) markSeen(at)
+    const bounds = focusBounds(block, FOCUS_CONTEXT, rows().length)
+    if (!focusMode()) setFocusMode(true)
+    setFocusIndex(next)
+    setCursor(block.start)
+    setTop(bounds.from)
+    setStatus(`focus ${next + 1}/${blocks.length} · hunk ${block.header}`)
+  }
 
   const selection = createMemo(() => {
     const anchor = selecting()
@@ -298,6 +387,9 @@ export function App(props: AppProps) {
     { id: "github", label: "submit review to GitHub", keys: "ctrl+g" },
     { id: "playlist-next", label: "next file in the review playlist", keys: "]g" },
     { id: "playlist-prev", label: "previous file in the review playlist", keys: "[g" },
+    { id: "focus", label: "focus on one hunk at a time", keys: "Z" },
+    { id: "focus-next", label: "next hunk in focus mode", keys: "]h" },
+    { id: "focus-prev", label: "previous hunk in focus mode", keys: "[h" },
     { id: "risk-sort", label: "sort the tree by risk", keys: "" },
     { id: "test-gaps", label: "list changed files without a test change", keys: "X" },
     { id: "quit", label: "save and quit", keys: "q" },
@@ -379,6 +471,12 @@ export function App(props: AppProps) {
         if (entry) selectFile(entry.path)
         return
       }
+      case "focus":
+        return toggleFocus()
+      case "focus-next":
+        return stepFocus(1)
+      case "focus-prev":
+        return stepFocus(-1)
       case "risk-sort":
         setRiskSort((value) => !value)
         return setStatus(riskSort() ? "tree sorted by risk" : "tree sorted by path")
@@ -424,16 +522,45 @@ export function App(props: AppProps) {
     if (top() > Math.max(0, rows().length - view())) setTop(Math.max(0, rows().length - view()))
   }
 
+  const focusHeight = () => Math.max(1, view() - 1)
+
   const move = (delta: number) => {
     if (rows().length === 0) return
-    const next = Math.min(rows().length - 1, Math.max(0, cursor() + delta))
+    const bounds = focusMode() ? focusBoundsNow() : null
+    if (!bounds) {
+      const next = Math.min(rows().length - 1, Math.max(0, cursor() + delta))
+      setCursor(next)
+      const margin = Math.min(3, Math.floor((view() - 1) / 2))
+      if (next < top() + margin) setTop(Math.max(0, next - margin))
+      if (next > top() + view() - 1 - margin) setTop(Math.max(0, next - view() + 1 + margin))
+      return
+    }
+    const next = Math.min(bounds.to, Math.max(bounds.from, cursor() + delta))
+    const height = focusHeight()
+    const minTop = bounds.from
+    const maxTop = Math.max(bounds.from, bounds.to - height + 1)
+    const margin = Math.min(3, Math.floor((height - 1) / 2))
     setCursor(next)
-    const margin = Math.min(3, Math.floor((view() - 1) / 2))
-    if (next < top() + margin) setTop(Math.max(0, next - margin))
-    if (next > top() + view() - 1 - margin) setTop(Math.max(0, next - view() + 1 + margin))
+    if (next < top() + margin || top() < minTop) {
+      setTop(Math.max(minTop, Math.min(maxTop, next - margin)))
+    }
+    if (next > top() + height - 1 - margin || top() > maxTop) {
+      setTop(Math.max(minTop, Math.min(maxTop, next - height + 1 + margin)))
+    }
+    const at = focusIndexClamped()
+    if (focusLeave(focusBlocks(), seenNow(), at, next) !== seenNow()) markSeen(at)
   }
 
   const scrollRows = (delta: number) => {
+    const bounds = focusMode() ? focusBoundsNow() : null
+    if (bounds) {
+      const height = focusHeight()
+      const max = Math.max(bounds.from, bounds.to - height + 1)
+      const nextTop = Math.max(bounds.from, Math.min(max, top() + delta))
+      setTop(nextTop)
+      setCursor(Math.max(nextTop, Math.min(nextTop + height - 1, cursor())))
+      return
+    }
     const max = Math.max(0, rows().length - view())
     setTop((value) => Math.max(0, Math.min(max, value + delta)))
     if (cursor() < top()) setCursor(top())
@@ -455,6 +582,7 @@ export function App(props: AppProps) {
     setTop(0)
     setLeft(0)
     setSelecting(null)
+    if (focusMode()) setFocusIndex(0)
   }
 
   const ensureSelection = () => {
@@ -548,6 +676,14 @@ export function App(props: AppProps) {
     )
     setCursor(index >= 0 ? index : 0)
     setTop(Math.max(0, index - 3))
+    if (focusMode()) {
+      const blocks = hunkBlocks(rows())
+      const at = blockAt(blocks, index >= 0 ? index : 0)
+      if (at >= 0) {
+        setFocusIndex(at)
+        setTop(focusBounds(blocks[at], FOCUS_CONTEXT, rows().length).from)
+      }
+    }
     setStatus(`${match.path}:${match.line} (${match.side})`)
   }
 
@@ -1121,6 +1257,7 @@ export function App(props: AppProps) {
       if (pending() === "]" || pending() === "[") {
         const forward = pending() === "]"
         setPending("")
+        if (name === "h") return stepFocus(forward ? 1 : -1)
         if (name === "f" || name === "F") return moveFile(forward ? 1 : -1)
         if (name === "g") {
           const entry = nextInPlaylist(playlist(), currentPath(), reviewed())
@@ -1187,6 +1324,7 @@ export function App(props: AppProps) {
       if (name === "h" || name === "left") return scrollLeft(-4)
       if (name === "l" || name === "right") return scrollLeft(4)
       if (name === "0") return scrollLeft(-Infinity)
+      if (name === "z" && upper) return toggleFocus()
       if (name === "z") return setPending("z")
       if (name === "]" || name === "[") return setPending(name)
       if (name === "d") return setPending("d")
@@ -1306,6 +1444,17 @@ export function App(props: AppProps) {
   })
 
   const shownRows = createMemo(() => rows().slice(top(), top() + view()))
+  const focusView = createMemo(() => {
+    const block = focusBlock()
+    const bounds = focusBoundsNow()
+    if (!focusMode() || !block || !bounds) return null
+    const height = focusHeight()
+    const window = focusWindow(rows(), block, FOCUS_CONTEXT)
+    const start = Math.max(bounds.from, Math.min(top(), Math.max(bounds.from, bounds.to - height + 1)))
+    return { start, rows: window.slice(start - bounds.from, start - bounds.from + height) }
+  })
+  const bodyRows = createMemo(() => focusView()?.rows ?? shownRows())
+  const bodyTop = createMemo(() => focusView()?.start ?? top())
   const splitView = createMemo(() => splitViewRows(rows()))
   const splitStart = createMemo(() => {
     const list = splitView()
@@ -1384,21 +1533,32 @@ export function App(props: AppProps) {
             </Show>
           </text>
 
+          <Show when={focusMode() && focusBlock()}>
+            <text wrapMode="none">
+              <Span fg={C.hunk}>
+                {`focus ${focusIndexClamped() + 1}/${focusBlocks().length} · hunk ${focusBlock()!.header}`}
+              </Span>
+              <Span fg={C.muted}>
+                {`  ${focusStats().done}/${focusStats().total} seen · ]h next · [h previous · Z off`}
+              </Span>
+            </text>
+          </Show>
+
           <Show
-            when={split()}
+            when={split() && !focusMode()}
             fallback={
-              <For each={shownRows()}>
+              <For each={bodyRows()}>
                 {(row, index) =>
                   row.kind === "hunk" ? (
                     <HunkView header={row.header} />
                   ) : row.kind === "comment" ? (
-                    <CommentView comment={row.comment} selected={top() + index() === cursor()} />
+                    <CommentView comment={row.comment} selected={bodyTop() + index() === cursor()} />
                   ) : (
                     <LineView
                       line={row.line}
                       runs={row.runs}
                       syntax={syntaxOn() ? highlight(row.line.text, language()) : null}
-                      selected={top() + index() === cursor()}
+                      selected={bodyTop() + index() === cursor()}
                       left={left()}
                       width={contentWidth()}
                     />
