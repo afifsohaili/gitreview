@@ -7,6 +7,7 @@ import type { DiffFile, DiffLine, FileStatus, Side } from "./types"
 import { STATUS_MARK } from "./patch"
 import { changeRuns, type Run } from "./highlight"
 import { sliceRuns, sliceText } from "./text"
+import { rankFiles } from "./fuzzy"
 import { buildPrompt, makeComment, reanchor, type Comment } from "./comments"
 import { buildTree, type TreeRow } from "./tree"
 import { applyNoiseFilter, applyPathFilter, applyReviewedFilter, compilePathFilter } from "./filter"
@@ -15,22 +16,32 @@ import { listSessions, sendPrompt, sessionLabel, type Session } from "./opencode
 import { saveState, type Persisted } from "./state"
 
 const C = {
-  text: "#d5d8da",
-  muted: "#6b7280",
-  dim: "#4b5563",
-  border: "#2a2f36",
-  add: "#7ee0a0",
-  addBg: "#12351f",
-  addChangedBg: "#1f5f38",
-  del: "#f28b93",
-  delBg: "#3a1518",
-  delChangedBg: "#5c1f24",
-  hunk: "#7aa2f7",
-  accent: "#e0b341",
-  comment: "#c9a86a",
-  selected: "#1b2430",
-  error: "#f28b93",
-  panel: "#11151a",
+  text: "#e6edf3",
+  muted: "#8b949e",
+  dim: "#6e7681",
+  border: "#30363d",
+  add: "#3fb950",
+  addBg: "#0f2f1d",
+  addChangedBg: "#1f6f3f",
+  del: "#f85149",
+  delBg: "#3a1416",
+  delChangedBg: "#8b2a2f",
+  hunk: "#58a6ff",
+  hunkBg: "#101a26",
+  accent: "#d29922",
+  comment: "#e3b341",
+  selected: "#1f2a37",
+  error: "#f85149",
+  panel: "#0d1117",
+  reviewed: "#484f58",
+}
+
+const STATUS_COLOR: Record<FileStatus, string> = {
+  added: C.add,
+  deleted: C.del,
+  modified: C.accent,
+  renamed: C.hunk,
+  binary: C.comment,
 }
 
 /**
@@ -85,10 +96,10 @@ function TreeFileView(props: { row: TreeFile; current: boolean; reviewed: boolea
   return (
     <text wrapMode="none" bg={props.current ? C.selected : undefined}>
       <Span fg={C.dim}>{"  ".repeat(props.row.depth)}</Span>
-      <Span fg={props.reviewed ? C.dim : C.accent}>{STATUS_MARK[file.status]}</Span>
-      <Span fg={props.current ? C.text : C.muted}> {file.path.split("/").pop()}</Span>
-      <Span fg={C.add}> +{file.additions}</Span>
-      <Span fg={C.del}> -{file.deletions}</Span>
+      <Span fg={props.reviewed ? C.reviewed : STATUS_COLOR[file.status]}>{STATUS_MARK[file.status]}</Span>
+      <Span fg={props.reviewed ? C.reviewed : props.current ? C.text : C.muted}> {file.path.split("/").pop()}</Span>
+      <Span fg={props.reviewed ? C.reviewed : C.add}> +{file.additions}</Span>
+      <Span fg={props.reviewed ? C.reviewed : C.del}> -{file.deletions}</Span>
       <Show when={props.comments > 0}>
         <Span fg={C.comment}> ●{props.comments}</Span>
       </Show>
@@ -98,7 +109,7 @@ function TreeFileView(props: { row: TreeFile; current: boolean; reviewed: boolea
 
 function HunkView(props: { header: string }) {
   return (
-    <text wrapMode="none" fg={C.hunk}>
+    <text wrapMode="none" fg={C.hunk} bg={C.hunkBg}>
       {props.header}
     </text>
   )
@@ -111,9 +122,9 @@ function LineView(props: { line: DiffLine; runs: Run[] | null; selected: boolean
   const runs = () => (props.runs ? sliceRuns(props.runs, props.left, props.width) : null)
   return (
     <text wrapMode="none" bg={props.selected ? C.selected : background}>
-      <Span fg={C.dim}>
-        {String(line.oldNo ?? "").padStart(4)} {String(line.newNo ?? "").padStart(4)}
-      </Span>
+      <Span fg={props.selected ? C.accent : C.dim}>{String(line.oldNo ?? "").padStart(4)}</Span>
+      <Span fg={C.dim}> </Span>
+      <Span fg={props.selected ? C.accent : C.muted}>{String(line.newNo ?? "").padStart(4)}</Span>
       <Span fg={C.dim}> </Span>
       <Span fg={line.kind === "add" ? C.add : line.kind === "del" ? C.del : C.muted}>
         {line.kind === "add" ? "+" : line.kind === "del" ? "-" : " "}
@@ -133,16 +144,30 @@ function LineView(props: { line: DiffLine; runs: Run[] | null; selected: boolean
 
 function CommentView(props: { comment: Comment; selected: boolean }) {
   const sent = props.comment.status === "sent"
+  const detached = props.comment.status === "detached"
+  const colour = detached ? C.error : sent ? C.reviewed : C.comment
   return (
     <text wrapMode="none" bg={props.selected ? C.selected : undefined}>
       <Span fg={C.dim}>{"      "}</Span>
-      <Span fg={sent ? C.dim : C.comment}>
-        {sent ? "✓ " : "● "}
+      <Span fg={colour}>
+        {detached ? "✕ " : sent ? "✓ " : "● "}
         {props.comment.note}
-        {props.comment.status === "detached" ? "  (detached)" : ""}
+        {detached ? "  (line gone)" : ""}
       </Span>
     </text>
   )
+}
+
+function pathSegments(path: string, indices: number[]): { text: string; hit: boolean }[] {
+  const hits = new Set(indices)
+  const out: { text: string; hit: boolean }[] = []
+  for (let index = 0; index < path.length; index++) {
+    const hit = hits.has(index)
+    const last = out[out.length - 1]
+    if (last && last.hit === hit) last.text += path[index]
+    else out.push({ text: path[index], hit })
+  }
+  return out
 }
 
 export function App(props: AppProps) {
@@ -176,6 +201,9 @@ export function App(props: AppProps) {
 
   const [composer, setComposer] = createSignal<{ line: DiffLine } | null>(null)
   const [draft, setDraft] = createSignal("")
+  const [goTo, setGoTo] = createSignal(false)
+  const [goQuery, setGoQuery] = createSignal("")
+  const [goCursor, setGoCursor] = createSignal(0)
   const [picker, setPicker] = createSignal(false)
   const [sessions, setSessions] = createSignal<Session[]>([])
   const [pickCursor, setPickCursor] = createSignal(0)
@@ -463,6 +491,47 @@ export function App(props: AppProps) {
       // Terminals disagree on shift: some report "J", some "j" with shift.
       const upper = key.shift === true || (typeof key.sequence === "string" && /^[A-Z]$/.test(key.sequence))
 
+      if (goTo()) {
+        const move = (delta: number) => setGoCursor(Math.max(0, Math.min(goMatches().length - 1, goCursor() + delta)))
+        if (name === "escape") {
+          setGoTo(false)
+          setGoQuery("")
+          return
+        }
+        if (name === "return") {
+          const hit = goMatches()[goCursor()]
+          setGoTo(false)
+          setGoQuery("")
+          if (hit) {
+            selectFile(hit.path)
+            setStatus(hit.path)
+          }
+          return
+        }
+        if ((key.ctrl && (name === "n" || name === "j")) || name === "down") return move(1)
+        if ((key.ctrl && (name === "p" || name === "k")) || name === "up") return move(-1)
+        if (name === "backspace") {
+          setGoQuery((value) => value.slice(0, -1))
+          setGoCursor(0)
+          return
+        }
+        if (key.ctrl && name === "u") {
+          setGoQuery("")
+          setGoCursor(0)
+          return
+        }
+        if (name === "space") {
+          setGoQuery((value) => value + " ")
+          setGoCursor(0)
+          return
+        }
+        if (key.sequence && key.sequence.length === 1 && !key.ctrl && !key.meta) {
+          setGoQuery((value) => value + key.sequence)
+          setGoCursor(0)
+        }
+        return
+      }
+
       if (filtering()) {
         if (name === "escape") {
           setFiltering(false)
@@ -556,7 +625,13 @@ export function App(props: AppProps) {
       }
 
       if (key.ctrl && (name === "n" || name === "j")) return moveFile(1)
-      if (key.ctrl && (name === "p" || name === "k")) return moveFile(-1)
+      if (key.ctrl && name === "p") {
+        setGoTo(true)
+        setGoQuery("")
+        setGoCursor(0)
+        return
+      }
+      if (key.ctrl && name === "k") return moveFile(-1)
       if (key.ctrl && (name === "f" || name === "d")) return move(half())
       if (key.ctrl && (name === "b" || name === "u")) return move(-half())
       if (key.ctrl && name === "e") return setTop((value) => Math.min(Math.max(0, rows().length - view()), value + 1))
@@ -643,6 +718,13 @@ export function App(props: AppProps) {
   })
 
   const shownRows = createMemo(() => rows().slice(top(), top() + view()))
+  const goMatches = createMemo(() => rankFiles(goQuery(), files().map((file) => file.path), 40))
+  const shownGo = createMemo(() => {
+    const size = 8
+    const start = Math.max(0, Math.min(goCursor() - 3, Math.max(0, goMatches().length - size)))
+    return { list: goMatches().slice(start, start + size), start }
+  })
+
   const shownSessions = createMemo(() => {
     const size = 9
     const start = Math.max(0, Math.min(pickCursor() - 4, Math.max(0, sessions().length - size)))
@@ -680,10 +762,13 @@ export function App(props: AppProps) {
           <text wrapMode="none" attributes={TextAttributes.BOLD}>
             <Span fg={C.text}>{currentFile()?.path ?? "no changes"}</Span>
             <Show when={currentFile()}>
-              <Span fg={C.muted}>
+              <Span fg={STATUS_COLOR[currentFile()!.status]}>
                 {"  "}
-                {STATUS_MARK[currentFile()!.status as FileStatus]} +{currentFile()!.additions} -
-                {currentFile()!.deletions}
+                {STATUS_MARK[currentFile()!.status]}
+              </Span>
+              <Span fg={C.add}> +{currentFile()!.additions}</Span>
+              <Span fg={C.del}> -{currentFile()!.deletions}</Span>
+              <Span fg={reviewed().has(currentFile()!.path) ? C.reviewed : C.muted}>
                 {reviewed().has(currentFile()!.path) ? "  reviewed" : ""}
               </Span>
             </Show>
@@ -728,7 +813,7 @@ export function App(props: AppProps) {
           when={error()}
           fallback={
             <text wrapMode="none" fg={C.dim}>
-              j/k · ctrl+j/k file · ctrl+f/b · h/l · gg/G · / filter · c · dd · s send · o · r · zo/zc · f · v · q
+              j/k · ctrl+j/k file · ctrl+p go to file · ctrl+f/b · h/l · gg/G · / filter · c · dd · s send · o · r · zo/zc · f · v · q
             </text>
           }
         >
@@ -740,6 +825,46 @@ export function App(props: AppProps) {
           {status()}
         </text>
       </box>
+
+      <Show when={goTo()}>
+        <box
+          position="absolute"
+          bottom={3}
+          left={Math.floor(dimensions().width / 5)}
+          right={Math.floor(dimensions().width / 5)}
+          height={12}
+          border
+          borderStyle="single"
+          borderColor={C.accent}
+          backgroundColor={C.panel}
+          title={` go to file · ${goMatches().length} `}
+          flexDirection="column"
+        >
+          <text wrapMode="none">
+            <Span fg={C.accent}>{"> "}</Span>
+            <Span fg={C.text}>{goQuery()}</Span>
+            <Span fg={C.accent}>▌</Span>
+          </text>
+          <For each={shownGo().list}>
+            {(hit, index) => (
+              <text
+                wrapMode="none"
+                bg={shownGo().start + index() === goCursor() ? C.selected : undefined}
+              >
+                <Span fg={shownGo().start + index() === goCursor() ? C.accent : C.muted}>
+                  {shownGo().start + index() === goCursor() ? "▸ " : "  "}
+                </Span>
+                <For each={pathSegments(hit.path, hit.indices)}>
+                  {(segment) => <Span fg={segment.hit ? C.accent : C.text}>{segment.text}</Span>}
+                </For>
+              </text>
+            )}
+          </For>
+          <text wrapMode="none" fg={C.dim}>
+            ctrl+n/p move · enter open · esc close
+          </text>
+        </box>
+      </Show>
 
       <Show when={filtering()}>
         <box
