@@ -5,15 +5,21 @@ import {
   MIN_ROW_BUDGET_BYTES,
   commentIndex,
   createRowCache,
+  foldIndex,
+  foldKey,
+  foldStats,
   maxLineWidth,
   movedLineKeys,
   numberOf,
   rowsForFile,
+  rowsForFileFolded,
   sideOf,
+  toggleFold,
+  type FoldRow,
 } from "../src/review/model"
 import { estimateRowsBytes } from "../src/review/memory"
 import type { Comment } from "../src/comments"
-import type { DiffFile } from "../src/types"
+import type { DiffFile, DiffLine } from "../src/types"
 
 function comment(over: Partial<Comment>): Comment {
   return {
@@ -458,5 +464,242 @@ describe("commentIndex", () => {
     expect(index.queued.map((c) => c.id)).toEqual(["a"])
     expect(index.detached.map((c) => c.id)).toEqual(["b"])
     expect(index.sent.map((c) => c.id)).toEqual(["c"])
+  })
+})
+
+const contextLine = (index: number): DiffLine => ({
+  kind: "context",
+  text: `line ${index}`,
+  oldNo: index + 1,
+  newNo: index + 1,
+})
+const contextRun = (count: number): DiffLine[] =>
+  Array.from({ length: count }, (_value, index) => contextLine(index))
+const addLine = (newNo: number): DiffLine => ({ kind: "add", text: `add ${newNo}`, oldNo: null, newNo })
+const delLine = (oldNo: number): DiffLine => ({ kind: "del", text: `del ${oldNo}`, oldNo, newNo: null })
+
+function foldFile(path: string, lines: DiffLine[]): DiffFile {
+  return {
+    ...file,
+    path,
+    oldPath: path,
+    additions: lines.filter((line) => line.kind === "add").length,
+    deletions: lines.filter((line) => line.kind === "del").length,
+    hunks: [{ header: "@@ -1 +1 @@", oldStart: 1, newStart: 1, lines }],
+  }
+}
+
+type FoldedRows = ReturnType<typeof rowsForFileFolded>
+
+function foldRows(rows: FoldedRows): FoldRow[] {
+  return rows.filter((row): row is FoldRow => row.kind === "fold")
+}
+
+function lineRows(rows: FoldedRows): Extract<FoldedRows[number], { kind: "line" }>[] {
+  return rows.filter((row): row is Extract<FoldedRows[number], { kind: "line" }> => row.kind === "line")
+}
+
+describe("foldUnchanged rows", () => {
+  test("context 3 folds the middle of a long unchanged hunk", () => {
+    const rows = rowsForFileFolded(foldFile("src/fold.ts", contextRun(10)), [], {})
+    expect(rows.map((row) => row.kind)).toEqual([
+      "hunk",
+      "line",
+      "line",
+      "line",
+      "fold",
+      "line",
+      "line",
+      "line",
+    ])
+    expect(foldRows(rows)).toEqual([{ kind: "fold", hidden: 4, afterLine: 2 }])
+    expect(lineRows(rows).map((row) => numberOf(row.line))).toEqual([1, 2, 3, 8, 9, 10])
+  })
+
+  test("context 0 folds a run at the hunk start", () => {
+    const rows = rowsForFileFolded(foldFile("src/fold.ts", [...contextRun(3), addLine(4)]), [], {
+      context: 0,
+    })
+    expect(rows.map((row) => row.kind)).toEqual(["hunk", "fold", "line"])
+    expect(foldRows(rows)).toEqual([{ kind: "fold", hidden: 3, afterLine: -1 }])
+  })
+
+  test("context 0 folds a run at the hunk end", () => {
+    const rows = rowsForFileFolded(foldFile("src/fold.ts", [addLine(1), ...contextRun(4)]), [], {
+      context: 0,
+    })
+    expect(rows.map((row) => row.kind)).toEqual(["hunk", "line", "fold"])
+    expect(foldRows(rows)).toEqual([{ kind: "fold", hidden: 4, afterLine: 0 }])
+  })
+
+  test("context 1 keeps one line at each side of the fold", () => {
+    const input = contextRun(5)
+    const rows = rowsForFileFolded(foldFile("src/fold.ts", input), [], { context: 1 })
+    expect(lineRows(rows).map((row) => row.line)).toEqual([input[0], input[4]])
+    expect(foldRows(rows)).toEqual([{ kind: "fold", hidden: 3, afterLine: 0 }])
+  })
+
+  test("an expanded key restores the hidden lines and drops the fold row", () => {
+    const input = contextRun(10)
+    const file = foldFile("src/fold.ts", input)
+    const folded = rowsForFileFolded(file, [], { context: 3 })
+    const [fold] = foldIndex(folded)
+    const expanded = new Set([foldKey(file.path, fold)])
+
+    const open = rowsForFileFolded(file, [], { context: 3, expanded })
+    expect(foldRows(open)).toEqual([])
+    expect(lineRows(open).map((row) => row.line)).toEqual(input)
+  })
+
+  test("expanding one fold leaves the other folded", () => {
+    const file = foldFile("src/fold.ts", [...contextRun(8), addLine(9), ...contextRun(8)])
+    const folded = rowsForFileFolded(file, [], { context: 1 })
+    const folds = foldIndex(folded)
+    expect(folds).toHaveLength(2)
+    const expanded = new Set([foldKey(file.path, folds[0])])
+
+    const open = rowsForFileFolded(file, [], { context: 1, expanded })
+    expect(foldRows(open)).toHaveLength(1)
+    expect(foldRows(open)[0]).toEqual({
+      kind: "fold",
+      hidden: folds[1].hidden,
+      afterLine: folds[1].afterLine,
+    })
+  })
+
+  test("a comment inside a hidden run splits the run around it", () => {
+    const file = foldFile("src/fold.ts", contextRun(10))
+    const rows = rowsForFileFolded(file, [comment({ path: "src/fold.ts", line: 5 })], { context: 3 })
+
+    expect(rows.map((row) => row.kind)).toEqual([
+      "hunk",
+      "line",
+      "line",
+      "line",
+      "fold",
+      "line",
+      "comment",
+      "fold",
+      "line",
+      "line",
+      "line",
+    ])
+    expect(foldRows(rows)).toEqual([
+      { kind: "fold", hidden: 1, afterLine: 2 },
+      { kind: "fold", hidden: 2, afterLine: 4 },
+    ])
+    expect(lineRows(rows).map((row) => numberOf(row.line))).toEqual([1, 2, 3, 5, 8, 9, 10])
+  })
+
+  test("a comment on a visible context line does not add a fold", () => {
+    const rows = rowsForFileFolded(
+      foldFile("src/fold.ts", contextRun(10)),
+      [comment({ path: "src/fold.ts", line: 2 })],
+      { context: 3 },
+    )
+    expect(foldRows(rows)).toEqual([{ kind: "fold", hidden: 4, afterLine: 2 }])
+    expect(rows.filter((row) => row.kind === "comment")).toHaveLength(1)
+  })
+
+  test("a run of exactly twice the context does not fold", () => {
+    const rows = rowsForFileFolded(foldFile("src/fold.ts", contextRun(6)), [], { context: 3 })
+    expect(foldRows(rows)).toEqual([])
+    expect(lineRows(rows)).toHaveLength(6)
+  })
+
+  test("keeps folds inside their own hunk", () => {
+    const first = contextRun(10)
+    const second = contextRun(10)
+    const twoHunks: DiffFile = {
+      ...file,
+      path: "src/fold.ts",
+      hunks: [
+        { header: "@@ -1,10 +1,10 @@", oldStart: 1, newStart: 1, lines: first },
+        { header: "@@ -20,10 +20,10 @@", oldStart: 20, newStart: 20, lines: second },
+      ],
+    }
+    const rows = rowsForFileFolded(twoHunks, [], { context: 3 })
+    expect(foldRows(rows)).toEqual([
+      { kind: "fold", hidden: 4, afterLine: 2 },
+      { kind: "fold", hidden: 4, afterLine: 2 },
+    ])
+    expect(rows.filter((row) => row.kind === "hunk")).toHaveLength(2)
+  })
+
+  test("no file yields no rows", () => {
+    expect(rowsForFileFolded(undefined, [], {})).toEqual([])
+  })
+
+  test("does not mutate the file, its lines, comments, or the expanded set", () => {
+    const input = contextRun(10)
+    const file = foldFile("src/fold.ts", input)
+    const comments = [comment({ path: "src/fold.ts", line: 5 })]
+    const expanded = new Set<string>()
+    const before = JSON.stringify({ file, comments })
+
+    rowsForFileFolded(file, comments, { context: 1, expanded })
+
+    expect(JSON.stringify({ file, comments })).toBe(before)
+    expect(expanded.size).toBe(0)
+  })
+})
+
+describe("foldIndex", () => {
+  test("returns each fold with its row index", () => {
+    const rows = rowsForFileFolded(foldFile("src/fold.ts", contextRun(10)), [], { context: 3 })
+    expect(foldIndex(rows)).toEqual([{ index: 4, kind: "fold", hidden: 4, afterLine: 2 }])
+  })
+
+  test("returns no folds for rows without fold rows", () => {
+    expect(foldIndex(rowsForFile(foldFile("src/fold.ts", contextRun(6)), []))).toEqual([])
+  })
+
+  test("keys are stable for the same path and fold", () => {
+    const file = foldFile("src/fold.ts", contextRun(10))
+    const first = foldIndex(rowsForFileFolded(file, [], { context: 3 }))[0]
+    const second = foldIndex(rowsForFileFolded(file, [], { context: 3 }))[0]
+
+    expect(foldKey(file.path, first)).toBe("src/fold.ts:2:4")
+    expect(foldKey(file.path, first)).toBe(foldKey(file.path, second))
+  })
+})
+
+describe("toggleFold", () => {
+  test("adds a key without mutating the input set", () => {
+    const expanded = new Set(["a"])
+    const next = toggleFold(expanded, "b")
+    expect([...next]).toEqual(["a", "b"])
+    expect([...expanded]).toEqual(["a"])
+  })
+
+  test("removes a key that is already expanded", () => {
+    const next = toggleFold(new Set(["a", "b"]), "a")
+    expect([...next]).toEqual(["b"])
+    expect(toggleFold(next, "b").size).toBe(0)
+  })
+
+  test("toggling twice restores the original set", () => {
+    const expanded = new Set(["a"])
+    const once = toggleFold(expanded, "b")
+    expect([...toggleFold(once, "b")]).toEqual(["a"])
+  })
+})
+
+describe("foldStats", () => {
+  test("counts rows, folds and hidden lines", () => {
+    const rows = rowsForFileFolded(foldFile("src/fold.ts", contextRun(10)), [], { context: 3 })
+    expect(foldStats(rows)).toEqual({ rows: 8, folds: 1, hidden: 4 })
+  })
+
+  test("counts every fold of a multi-fold file", () => {
+    const rows = rowsForFileFolded(foldFile("src/fold.ts", [...contextRun(8), addLine(9), ...contextRun(8)]), [], {
+      context: 1,
+    })
+    expect(foldStats(rows)).toEqual({ rows: 8, folds: 2, hidden: 12 })
+  })
+
+  test("reports zero for rows without folds", () => {
+    const rows = rowsForFile(foldFile("src/fold.ts", contextRun(6)), [])
+    expect(foldStats(rows)).toEqual({ rows: 7, folds: 0, hidden: 0 })
   })
 })

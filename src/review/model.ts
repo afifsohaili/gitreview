@@ -1,5 +1,6 @@
-import type { DiffFile, DiffLine, Side } from "../types"
+import type { DiffFile, DiffLine, Hunk, Side } from "../types"
 import type { Comment } from "../comments"
+import { DEFAULT_CONTEXT, foldUnchanged, type Fold } from "../diff"
 import { CHAR_DIFF_CAP, changeRuns, charRuns, movedLines, type Run } from "../highlight"
 import { estimatePairBytes, estimateRowsBytes } from "./memory"
 
@@ -27,31 +28,181 @@ function pairRuns(before: string, after: string): [Run[], Run[]] {
   return changeRuns(before, after)
 }
 
-function buildRows(file: DiffFile, comments: Comment[], runsFor: RunsFor): Row[] {
+function commentsByLine(file: DiffFile, comments: Comment[]): Map<string, Comment[]> {
   const byLine = new Map<string, Comment[]>()
   for (const comment of comments) {
     if (comment.path !== file.path) continue
     const key = `${comment.side}:${comment.line}`
     byLine.set(key, [...(byLine.get(key) ?? []), comment])
   }
+  return byLine
+}
+
+function lineRowAt(
+  hunk: Hunk,
+  index: number,
+  runsFor: RunsFor,
+  byLine: Map<string, Comment[]>,
+): LineRow {
+  const line = hunk.lines[index]
+  let runs: Run[] | null = null
+  if (line.kind === "del" && hunk.lines[index + 1]?.kind === "add") {
+    runs = runsFor(line.text, hunk.lines[index + 1].text)[0]
+  } else if (line.kind === "add" && hunk.lines[index - 1]?.kind === "del") {
+    runs = runsFor(hunk.lines[index - 1].text, line.text)[1]
+  }
+  const attached = byLine.get(`${sideOf(line)}:${numberOf(line)}`) ?? []
+  return { kind: "line", line, runs, comments: attached }
+}
+
+function buildRows(file: DiffFile, comments: Comment[], runsFor: RunsFor): Row[] {
+  const byLine = commentsByLine(file, comments)
 
   const out: Row[] = []
   for (const hunk of file.hunks) {
     out.push({ kind: "hunk", header: hunk.header })
     for (let i = 0; i < hunk.lines.length; i++) {
-      const line = hunk.lines[i]
-      let runs: Run[] | null = null
-      if (line.kind === "del" && hunk.lines[i + 1]?.kind === "add") {
-        runs = runsFor(line.text, hunk.lines[i + 1].text)[0]
-      } else if (line.kind === "add" && hunk.lines[i - 1]?.kind === "del") {
-        runs = runsFor(hunk.lines[i - 1].text, line.text)[1]
-      }
-      const attached = byLine.get(`${sideOf(line)}:${numberOf(line)}`) ?? []
-      out.push({ kind: "line", line, runs, comments: attached })
-      for (const comment of attached) out.push({ kind: "comment", comment })
+      const row = lineRowAt(hunk, i, runsFor, byLine)
+      out.push(row)
+      for (const comment of row.comments) out.push({ kind: "comment", comment })
     }
   }
   return out
+}
+
+export type FoldRow = { kind: "fold"; hidden: number; afterLine: number }
+export type FoldedRow = Row | FoldRow
+export type FoldedRowsOptions = { context?: number; expanded?: ReadonlySet<string> }
+
+/** Stable identity for one fold: path, the line it follows, and how many lines it hides. */
+export function foldKey(path: string, fold: { afterLine: number; hidden: number }): string {
+  return `${path}:${fold.afterLine}:${fold.hidden}`
+}
+
+/**
+ * Hunk-local indexes of context lines that carry a comment. A fold must never
+ * hide one, so the run is split around it.
+ */
+function pinnedIndexes(hunk: Hunk, byLine: Map<string, Comment[]>): Set<number> {
+  const pinned = new Set<number>()
+  for (let index = 0; index < hunk.lines.length; index++) {
+    const line = hunk.lines[index]
+    if (line.kind !== "context") continue
+    if ((byLine.get(`${sideOf(line)}:${numberOf(line)}`) ?? []).length > 0) pinned.add(index)
+  }
+  return pinned
+}
+
+function hunkFolds(
+  path: string,
+  hunk: Hunk,
+  byLine: Map<string, Comment[]>,
+  context: number,
+  expanded: ReadonlySet<string> | undefined,
+): Fold[] {
+  const base = foldUnchanged(hunk.lines, { context }).folds
+  if (base.length === 0) return []
+
+  const pinned = pinnedIndexes(hunk, byLine)
+  const out: Fold[] = []
+  const keep = (afterLine: number, hidden: number): void => {
+    if (hidden <= 0) return
+    if (expanded?.has(foldKey(path, { afterLine, hidden }))) return
+    out.push({ afterLine, hidden })
+  }
+
+  for (const fold of base) {
+    const start = fold.afterLine + 1
+    const end = start + fold.hidden
+    let cursor = start
+    for (let at = start; at < end; at++) {
+      if (!pinned.has(at)) continue
+      keep(cursor - 1, at - cursor)
+      cursor = at + 1
+    }
+    keep(cursor - 1, end - cursor)
+  }
+  return out
+}
+
+function buildFoldedRows(
+  file: DiffFile,
+  comments: Comment[],
+  runsFor: RunsFor,
+  options: FoldedRowsOptions,
+): FoldedRow[] {
+  const byLine = commentsByLine(file, comments)
+  const context = options.context ?? DEFAULT_CONTEXT
+  const out: FoldedRow[] = []
+
+  for (const hunk of file.hunks) {
+    out.push({ kind: "hunk", header: hunk.header })
+    const folds = hunkFolds(file.path, hunk, byLine, context, options.expanded)
+    const byAfter = new Map<number, Fold[]>()
+    const hidden = new Array<boolean>(hunk.lines.length).fill(false)
+    for (const fold of folds) {
+      const list = byAfter.get(fold.afterLine)
+      if (list) list.push(fold)
+      else byAfter.set(fold.afterLine, [fold])
+      for (let at = fold.afterLine + 1; at <= fold.afterLine + fold.hidden; at++) hidden[at] = true
+    }
+    const emit = (afterLine: number): void => {
+      for (const fold of byAfter.get(afterLine) ?? []) out.push({ kind: "fold", ...fold })
+    }
+
+    emit(-1)
+    for (let index = 0; index < hunk.lines.length; index++) {
+      if (hidden[index]) continue
+      const row = lineRowAt(hunk, index, runsFor, byLine)
+      out.push(row)
+      for (const comment of row.comments) out.push({ kind: "comment", comment })
+      emit(index)
+    }
+  }
+  return out
+}
+
+/** Rows for one file with long unchanged runs folded into `fold` rows. */
+export function rowsForFileFolded(
+  file: DiffFile | undefined,
+  comments: Comment[],
+  options: FoldedRowsOptions,
+): FoldedRow[] {
+  if (!file) return []
+  return buildFoldedRows(file, comments, pairRuns, options)
+}
+
+export type IndexedFoldRow = FoldRow & { index: number }
+
+/** Every fold row with its index in the row list. */
+export function foldIndex(rows: ReadonlyArray<Row | FoldRow>): IndexedFoldRow[] {
+  const out: IndexedFoldRow[] = []
+  for (let index = 0; index < rows.length; index++) {
+    const row = rows[index]
+    if (row.kind === "fold") out.push({ ...row, index })
+  }
+  return out
+}
+
+/** A new expanded set with `key` added, or removed when it was already there. */
+export function toggleFold(expanded: ReadonlySet<string>, key: string): Set<string> {
+  const next = new Set(expanded)
+  if (next.has(key)) next.delete(key)
+  else next.add(key)
+  return next
+}
+
+export type FoldStats = { rows: number; folds: number; hidden: number }
+
+export function foldStats(rows: ReadonlyArray<Row | FoldRow>): FoldStats {
+  let folds = 0
+  let hidden = 0
+  for (const row of rows) {
+    if (row.kind !== "fold") continue
+    folds++
+    hidden += row.hidden
+  }
+  return { rows: rows.length, folds, hidden }
 }
 
 /** Rows for one file: hunk headers, diff lines with char or word runs, and attached comments. */
