@@ -94,9 +94,13 @@ expect "select " "V starts a range"
 send j
 send y
 expect "yanked " "y yanks the selected range"
+screen | grep -qE 'copied [0-9]+ B' || fail "y does not report the copied byte count"
+echo "ok: y reports the copied byte count"
 
 send Y
 expect "yanked file " "Y yanks the file path"
+screen | grep -qE 'copied [0-9]+ B' || fail "Y does not report the copied byte count"
+echo "ok: Y reports the copied byte count"
 
 send ctrl+s
 expect "side by side" "ctrl+s splits the diff"

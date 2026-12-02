@@ -10,6 +10,7 @@ import { prDiff, prInfo } from "./github"
 import { parsePatch } from "./patch"
 import type { DiffFile } from "./types"
 import { loadState } from "./state"
+import { parseDiffFileArg, readDiffFromStdin, type DiffSource } from "./stdin"
 
 export { HELP, parseArgs } from "./cli"
 export type { Cli, ParsedArgs } from "./cli"
@@ -25,12 +26,18 @@ export async function main(argv: string[]): Promise<number> {
 }
 
 async function run(argv: string[]): Promise<number> {
-  const parsed = parseArgs(argv)
+  const extracted = parseDiffFileArg(argv)
+  if (!extracted.ok) {
+    process.stderr.write(`gitreview: ${extracted.error}\n`)
+    return 2
+  }
+  const parsed = parseArgs(extracted.rest)
   if (!parsed.ok) {
     process.stderr.write(`gitreview: ${parsed.error}\n`)
     return 2
   }
   const cli = parsed.cli
+  const source = extracted.source
 
   if (cli.help) {
     process.stdout.write(HELP)
@@ -52,8 +59,13 @@ async function run(argv: string[]): Promise<number> {
     return 2
   }
 
-  const repo = await repoRoot(process.cwd())
-  const localBase = await resolveBase(repo, config.base)
+  if (source && cli.pr) {
+    process.stderr.write("gitreview: --diff-file and pr cannot be combined; review one patch source\n")
+    return 2
+  }
+
+  const repo = source ? process.cwd() : await repoRoot(process.cwd())
+  const localBase = source ? "stdin" : await resolveBase(repo, config.base)
   const options: DiffOptions = {
     cwd: repo,
     base: localBase,
@@ -68,7 +80,24 @@ async function run(argv: string[]): Promise<number> {
   let files: DiffFile[]
   let note: string
   let diffBase: string
-  if (cli.pr) {
+  if (source) {
+    const patch = await readPatch(source)
+    if (patch.trim().length === 0) {
+      process.stderr.write(
+        "gitreview: --diff-file read no patch; pipe git diff output or pass --diff-file <path>\n",
+      )
+      return 2
+    }
+    files = parsePatch(patch)
+    if (files.length === 0) {
+      process.stderr.write(
+        "gitreview: --diff-file parsed no files; check that the input is git diff output\n",
+      )
+      return 2
+    }
+    diffBase = "stdin"
+    note = source.kind === "stdin" ? "stdin" : source.path
+  } else if (cli.pr) {
     const info = await prInfo(cli.pr, repo)
     files = parsePatch(await prDiff(cli.pr, repo))
     diffBase = `PR #${info.number}`
@@ -110,7 +139,7 @@ async function run(argv: string[]): Promise<number> {
     return 0
   }
 
-  const state = await loadState(repo)
+  const state = source ? null : await loadState(repo)
   const limited = limitFiles(files, 10_000)
   const limitNote = limited.omitted > 0 ? `${limited.omitted} files omitted (limit)` : ""
   const props = {
@@ -124,10 +153,22 @@ async function run(argv: string[]): Promise<number> {
     theme: config.theme,
     pr: cli.pr,
     prEvent: cli.prEvent,
-    branch: await currentBranch(repo),
+    branch: source ? "" : await currentBranch(repo),
     tickets: config.tickets,
   }
 
   await render(() => <App {...props} />, { exitOnCtrlC: false, openConsoleOnError: false })
   return 0
+}
+
+async function readPatch(source: DiffSource): Promise<string> {
+  if (source.kind === "stdin") return readDiffFromStdin(Bun.stdin.stream())
+  let text: string
+  try {
+    text = await Bun.file(source.path).text()
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    throw new Error(`--diff-file ${source.path}: ${message}; check the path`)
+  }
+  return readDiffFromStdin(text)
 }
