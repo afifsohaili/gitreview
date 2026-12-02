@@ -112,7 +112,6 @@ export function App(props: AppProps) {
   const [now, setNow] = createSignal(Date.now())
   const [showBudget, setShowBudget] = createSignal(false)
   const [syntaxOn, setSyntaxOn] = createSignal(true)
-  const language = createMemo(() => languageForPath(currentFile()?.path ?? ""))
   const [checklist, setChecklist] = createSignal<ChecklistItem[]>([])
   const [checklistOpen, setChecklistOpen] = createSignal(false)
   const [checklistSelected, setChecklistSelected] = createSignal(0)
@@ -135,6 +134,7 @@ export function App(props: AppProps) {
   )
   const tree = createMemo(() => buildTree(files(), collapsed()))
   const currentFile = createMemo(() => files().find((file) => file.path === currentPath()) ?? files()[0])
+  const language = createMemo(() => languageForPath(currentFile()?.path ?? ""))
   const maxLine = createMemo(() => rowCache.maxLineWidth(currentFile()))
 
   const index = createMemo(() => commentIndex(comments()))

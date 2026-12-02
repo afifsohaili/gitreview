@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# Live TUI smoke test in a Herdr tab. Sends real keys to a real diff.
+# Usage: scripts/smoke-herdr.sh [base]   (default HEAD~20, else HEAD~1)
+set -euo pipefail
+
+if [ "${HERDR_ENV:-}" != "1" ]; then
+  echo "not inside a Herdr pane (HERDR_ENV != 1)" >&2
+  exit 2
+fi
+
+repo=$(git rev-parse --show-toplevel)
+base=${1:-HEAD~20}
+git -C "$repo" rev-parse --verify "$base" >/dev/null 2>&1 || base=HEAD~1
+
+label="smoke-$(date +%s)"
+created=$(herdr tab create --workspace "$HERDR_WORKSPACE_ID" --label "$label" --cwd "$repo" --no-focus)
+tab=$(jq -r '.result.tab.tab_id' <<<"$created")
+pane=$(jq -r '.result.root_pane.pane_id' <<<"$created")
+
+cleanup() { herdr tab close "$tab" >/dev/null 2>&1 || true; }
+trap cleanup EXIT
+
+screen() { herdr pane read "$pane" --source visible --lines 60 --format text; }
+fail() {
+  echo "FAIL: $1" >&2
+  echo "--- screen ---" >&2
+  screen | tail -40 >&2
+  exit 1
+}
+expect() { screen | grep -qF "$1" || fail "$2 (missing: $1)"; echo "ok: $2"; }
+send() { herdr pane send-keys "$pane" "$@"; sleep 0.35; }
+type_text() { herdr pane send-text "$pane" "$1"; sleep 0.25; }
+
+herdr pane run "$pane" "clear; bun run bin/gitreview.ts $base" >/dev/null
+herdr pane wait-output "$pane" --match "target" --source visible --timeout 30000 >/dev/null \
+  || fail "the TUI never painted its footer"
+
+expect "files ·" "first frame and footer"
+expect "budget" "review budget is in the footer"
+
+before=$(screen | grep -oE 'files · [0-9]+/[0-9]+' | head -1)
+send j j j
+after=$(screen | grep -oE 'files · [0-9]+/[0-9]+' | head -1)
+[ "$before" != "$after" ] || fail "j did not move the cursor ($before)"
+echo "ok: j moves ($before -> $after)"
+
+send G
+screen | grep -qE 'files · [0-9]+/[0-9]+' || fail "G broke the footer"
+send g g
+expect "files ·" "gg returns to the first row"
+
+send ctrl+p
+expect "go to file" "ctrl+p opens the file picker"
+send escape
+
+send c
+expect "comment" "c opens the composer"
+type_text "smoke note"
+send return
+expect "comment queued" "enter saves a comment"
+send j d d
+expect "comment removed" "dd deletes the comment under the cursor"
+
+send t
+expect "review budget" "t opens the budget panel"
+send escape
+
+send ctrl+x
+expect "review" "ctrl+x opens the checklist"
+send escape
+
+send F
+type_text "budget"
+send return
+expect "matches" "F finds text in the diff"
+send n
+expect "files ·" "n jumps to the next match"
+
+send H
+expect "syntax off" "H toggles syntax highlighting"
+
+send q
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  sleep 0.2
+  if herdr pane process-info --pane "$pane" | grep -q '"-zsh"'; then
+    echo "ok: q quits to the shell"
+    echo "smoke passed"
+    exit 0
+  fi
+done
+fail "q did not quit the TUI"
