@@ -71,6 +71,27 @@ import {
 import { rankByRisk, riskLabel, riskScore, testGaps } from "./review/risk"
 import { NOTE_PATH, notesFor, notesPrompt, readNotesFile } from "./review/notes"
 import { appendSample, sampleFrom } from "./review/analytics"
+import {
+  applyToAll,
+  mergeDuplicates,
+  summarizeOps,
+} from "./review/comment-ops"
+import { formatBytes, formatRatio, memoryReport } from "./review/memory"
+import {
+  back as jumpBack,
+  canBack,
+  canForward,
+  forward as jumpForward,
+  getMark,
+  jumpTarget,
+  parseMarks,
+  push as pushJump,
+  serializeMarks,
+  setMark,
+  type JumpList,
+  type Mark,
+  type Marks,
+} from "./ui/jumps"
 import { BudgetLine, BudgetPanel } from "./ui/budget"
 import { ComposerOverlay, FilterOverlay, GoToOverlay, PickerOverlay, SearchOverlay } from "./ui/overlays"
 import { SelectionBar } from "./ui/selection"
@@ -178,6 +199,8 @@ export function App(props: AppProps) {
   const [count, setCount] = createSignal(0)
   const [riskSort, setRiskSort] = createSignal(false)
   const [notes, setNotes] = createSignal<ReturnType<typeof readNotesFile>["notes"]>([])
+  const [marks, setMarks] = createSignal<Marks>(parseMarks(props.state?.marks ?? ""))
+  const [jumps, setJumps] = createSignal<JumpList>({ entries: [], index: -1 })
   const [split, setSplit] = createSignal(false)
   const [wrap, setWrap] = createSignal(false)
   const [dragAnchor, setDragAnchor] = createSignal<number | null>(null)
@@ -354,6 +377,18 @@ export function App(props: AppProps) {
     if (advanceTo && advanceTo !== file.path) selectFile(advanceTo)
   }
 
+  const jumpToMark = (mark: Mark, record: boolean) => {
+    const file = files().find((item) => item.path === mark.path)
+    const list = rowCache.rowsForFile(file, comments())
+    selectFile(mark.path)
+    const index = list.findIndex(
+      (row) => row.kind === "line" && sideOf(row.line) === mark.side && numberOf(row.line) === mark.line,
+    )
+    setCursor(index >= 0 ? index : 0)
+    setTop(Math.max(0, index - 2))
+    if (record) setJumps(pushJump(jumps(), mark))
+  }
+
   const submitGithub = async () => {
     if (!props.pr) return setStatus("start with gitreview pr <n> to submit a review")
     const review = toGithubReview(comments(), { base: props.base, fileCount: files().length })
@@ -392,6 +427,9 @@ export function App(props: AppProps) {
     { id: "focus-prev", label: "previous hunk in focus mode", keys: "[h" },
     { id: "risk-sort", label: "sort the tree by risk", keys: "" },
     { id: "test-gaps", label: "list changed files without a test change", keys: "X" },
+    { id: "comment-merge", label: "merge duplicate comments", keys: "" },
+    { id: "comment-apply", label: "apply this comment to every occurrence", keys: "" },
+    { id: "memory", label: "show the memory budget", keys: "" },
     { id: "quit", label: "save and quit", keys: "q" },
   ]
   const helpList = createMemo(() => filterHelp(helpEntries(), helpQuery()))
@@ -480,6 +518,27 @@ export function App(props: AppProps) {
       case "risk-sort":
         setRiskSort((value) => !value)
         return setStatus(riskSort() ? "tree sorted by risk" : "tree sorted by path")
+      case "comment-merge": {
+        const result = mergeDuplicates(comments())
+        setComments(result.comments)
+        persist()
+        return setStatus(summarizeOps(result))
+      }
+      case "comment-apply": {
+        const target = currentComment()
+        if (!target) return setStatus("cursor is not on a comment")
+        const created = applyToAll(comments(), target, allFiles(), () =>
+          `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`,
+        )
+        if (created.length === 0) return setStatus("no other occurrence of that line")
+        setComments((list) => [...list, ...created])
+        persist()
+        return setStatus(`applied to ${created.length} more line${created.length === 1 ? "" : "s"}`)
+      }
+      case "memory": {
+        const report = memoryReport({ files: allFiles(), rowBytes: 0, budgetBytes: 512 * 1024 * 1024 })
+        return setStatus(`memory ${formatBytes(report.totalBytes)} · ${formatRatio(report.totalBytes, 512 * 1024 * 1024)} of 512 MB`)
+      }
       case "test-gaps": {
         const list = gaps()
         return setStatus(
@@ -514,6 +573,7 @@ export function App(props: AppProps) {
       startedAt: startedAt(),
       searchQuery: searchQuery(),
       syntax: syntaxOn(),
+      marks: serializeMarks(marks()),
     })
   }
 
@@ -1266,6 +1326,31 @@ export function App(props: AppProps) {
         }
         return
       }
+      if (pending() === "m") {
+        setPending("")
+        if (/^[a-z]$/.test(name)) {
+          const row = rows()[cursor()]
+          if (row?.kind === "line") {
+            const mark = { path: currentPath(), line: numberOf(row.line), side: sideOf(row.line) }
+            const outcome = setMark(marks(), name, mark)
+            if (outcome.ok) {
+              setMarks(outcome.marks)
+              persist()
+              setStatus(`mark ${name} · ${mark.path}:${mark.line}`)
+            } else setStatus(outcome.error)
+          }
+        }
+        return
+      }
+      if (pending() === "'" || pending() === "quote") {
+        setPending("")
+        if (/^[a-z]$/.test(name)) {
+          const outcome = getMark(marks(), name)
+          if (outcome.ok && outcome.mark) jumpToMark(outcome.mark, true)
+          else setStatus(`mark ${name} is not set`)
+        }
+        return
+      }
       if (pending() === "z") {
         setPending("")
         if (name === "o") return foldDir("open")
@@ -1278,6 +1363,24 @@ export function App(props: AppProps) {
         if (parseOperator("y", "")?.operator === "yank") return upper || name === "Y" ? yankFile() : yankLine()
       }
 
+      if (name === "m") return setPending("m")
+      if (name === "'" || name === "quote" || key.sequence === "'") return setPending("'")
+      if (key.ctrl && name === "o") {
+        if (!canBack(jumps())) return setStatus("no jump back")
+        const next = jumpBack(jumps())
+        setJumps(next)
+        const target = jumpTarget(next)
+        if (target) jumpToMark(target, false)
+        return
+      }
+      if (key.ctrl && name === "i") {
+        if (!canForward(jumps())) return setStatus("no jump forward")
+        const next = jumpForward(jumps())
+        setJumps(next)
+        const target = jumpTarget(next)
+        if (target) jumpToMark(target, false)
+        return
+      }
       if (key.ctrl && (name === "n" || name === "j")) return moveFile(takeCount())
       if (key.ctrl && name === "p") {
         setGoTo(true)

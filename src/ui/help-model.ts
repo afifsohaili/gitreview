@@ -53,6 +53,13 @@ export const EXTRA_ACTIONS: ExtraAction[] = [
   { id: "playlist-prev", keys: ["[g"], label: "previous playlist file", group: "file" },
   { id: "risk-sort", keys: [], label: "sort the tree by risk", group: "view" },
   { id: "test-gaps", keys: ["X"], label: "files without a test change", group: "review" },
+  { id: "set-mark", keys: ["m"], label: "set a mark", group: "move" },
+  { id: "jump-mark", keys: ["'"], label: "jump to a mark", group: "move" },
+  { id: "jump-back", keys: ["ctrl+o"], label: "jump back", group: "move" },
+  { id: "jump-forward", keys: ["ctrl+i"], label: "jump forward", group: "move" },
+  { id: "focus", keys: ["Z"], label: "focus one hunk", group: "view" },
+  { id: "next-hunk", keys: ["]h"], label: "next hunk", group: "move" },
+  { id: "prev-hunk", keys: ["[h"], label: "previous hunk", group: "move" },
 ]
 
 const GROUP_OF: Record<ActionId, HelpGroup> = {

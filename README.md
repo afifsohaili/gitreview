@@ -140,6 +140,13 @@ opens the same list as a searchable overlay; `:` opens the command palette.
 | `[g` | previous playlist file | file |
 |  | sort the tree by risk | view |
 | `X` | files without a test change | review |
+| `m` | set a mark | move |
+| `'` | jump to a mark | move |
+| `ctrl+o` | jump back | move |
+| `ctrl+i` | jump forward | move |
+| `Z` | focus one hunk | view |
+| `]h` | next hunk | move |
+| `[h` | previous hunk | move |
 <!-- KEYMAP:END -->
 
 Uppercase is a different action: `s` sends everything queued, `S` sends one;

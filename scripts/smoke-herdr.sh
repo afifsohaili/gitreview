@@ -170,6 +170,22 @@ send escape
 send E
 expect "wrote review-" "E exports the review"
 
+send m a
+expect "mark a" "m a sets a mark"
+send j j j
+herdr pane send-text "$pane" "'"
+sleep 0.3
+herdr pane send-keys "$pane" a
+sleep 0.4
+expect "files ·" "'a jumps to the mark"
+
+herdr pane send-text "$pane" ":"
+sleep 0.4
+type_text "memory"
+send return
+expect "memory" "the palette reports the memory budget"
+send escape
+
 send q
 for _ in 1 2 3 4 5 6 7 8 9 10; do
   sleep 0.2

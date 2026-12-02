@@ -197,6 +197,8 @@ App owner: 47.
 | 3 | `6859510` state, `396da36` export, `c6405d3` large-diff, `0847678` help, `a763071` selection | 337 → 468 | `?` help, `:` palette, `E` export, `V` range, `ctrl+y` suggestion; `t` budget panel now closes with esc; exports honour `GITREVIEW_EXPORT_DIR`; fold-unchanged and `sortByWeight` are tested but not yet wired; state writes version 2 |
 | 4 | `dd6e0c1` github, `730e2c3` keymap, `ff59f9f` diff-quality, `2ea9ace` docs, `55ae8bc` view, `6c6e612` pr cli, `84e6f6d` wiring | 468 → 618 | counts and Esc ladder wired; custom keymap JSON validated but dispatch still fixed; split cells are plain text; single-column wrap not wired; `ctrl+g` submits a PR review but no live PR was used in tests |
 | 5 | `b06f605` playlist, `75cbf66` analytics, `866b3b1` notes, `68785ce` risk, `587af88` operators, integration | 618 → 804 | playlist risk order uses its own heuristic until wave 6 wires `risk.ts`; notes come from `.gitreview/notes.md` only (PR body not merged); analytics append on quit, JSONL, capped 500; `X` shows test gaps, palette toggles risk sort; yank writes the status payload, OSC52 not wired |
+| 6 | `87f9872` streaming, `0b93c7f` comment ops, `3fb4a31` jumps, `132e6e6` memory, `6fbf856` focus, integration | 804 → 986 | focus seen set is in memory; marks persist in state; comment merge/apply and the memory report live in the palette; streaming parser is merged but `reload` still uses `loadDiff`; memory report counts parsed files only (`rowBytes` 0) |
+
 
 
 

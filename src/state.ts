@@ -20,6 +20,7 @@ export type Persisted = {
   noiseFilter: boolean
   hideReviewed?: boolean
   pathFilter?: string
+  marks?: string
   checklist?: PersistedChecklistItem[]
   startedAt?: number
   searchQuery?: string
