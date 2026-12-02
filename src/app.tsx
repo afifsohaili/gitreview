@@ -911,7 +911,11 @@ export function App(props: AppProps) {
         setQuickfixCursor(0)
         return
       case "memory": {
-        const report = memoryReport({ files: allFiles(), rowBytes: 0, budgetBytes: 512 * 1024 * 1024 })
+        const report = memoryReport({
+          files: allFiles(),
+          rowBytes: rowCache.stats().rowsBytes,
+          budgetBytes: 512 * 1024 * 1024,
+        })
         return setStatus(`memory ${formatBytes(report.totalBytes)} · ${formatRatio(report.totalBytes, 512 * 1024 * 1024)} of 512 MB`)
       }
       case "test-gaps": {
@@ -1139,6 +1143,7 @@ export function App(props: AppProps) {
     if (path === currentPath()) return
     trackTime()
     setCurrentPath(path)
+    rowCache.evictExcept([path])
     setCursor(0)
     setTop(0)
     setLeft(0)
