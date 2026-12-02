@@ -14,9 +14,9 @@ export const sideOf = (line: DiffLine): Side => (line.kind === "del" ? "old" : "
 export const numberOf = (line: DiffLine): number =>
   line.kind === "del" ? (line.oldNo ?? 0) : (line.newNo ?? 0)
 
-/** Rows for one file: hunk headers, diff lines with word runs, and attached comments. */
-export function rowsForFile(file: DiffFile | undefined, comments: Comment[]): Row[] {
-  if (!file) return []
+type RunsFor = (before: string, after: string) => [Run[], Run[]]
+
+function buildRows(file: DiffFile, comments: Comment[], runsFor: RunsFor): Row[] {
   const byLine = new Map<string, Comment[]>()
   for (const comment of comments) {
     if (comment.path !== file.path) continue
@@ -31,9 +31,9 @@ export function rowsForFile(file: DiffFile | undefined, comments: Comment[]): Ro
       const line = hunk.lines[i]
       let runs: Run[] | null = null
       if (line.kind === "del" && hunk.lines[i + 1]?.kind === "add") {
-        runs = changeRuns(line.text, hunk.lines[i + 1].text)[0]
+        runs = runsFor(line.text, hunk.lines[i + 1].text)[0]
       } else if (line.kind === "add" && hunk.lines[i - 1]?.kind === "del") {
-        runs = changeRuns(hunk.lines[i - 1].text, line.text)[1]
+        runs = runsFor(hunk.lines[i - 1].text, line.text)[1]
       }
       const attached = byLine.get(`${sideOf(line)}:${numberOf(line)}`) ?? []
       out.push({ kind: "line", line, runs, comments: attached })
@@ -43,11 +43,164 @@ export function rowsForFile(file: DiffFile | undefined, comments: Comment[]): Ro
   return out
 }
 
+/** Rows for one file: hunk headers, diff lines with word runs, and attached comments. */
+export function rowsForFile(file: DiffFile | undefined, comments: Comment[]): Row[] {
+  if (!file) return []
+  return buildRows(file, comments, changeRuns)
+}
+
 export function maxLineWidth(file: DiffFile | undefined): number {
   if (!file) return 0
   let longest = 0
   for (const hunk of file.hunks) for (const line of hunk.lines) longest = Math.max(longest, line.text.length)
   return longest
+}
+
+const EMPTY_ROWS: Row[] = []
+const ROW_LIMIT = 256
+const PAIR_LIMIT = 4000
+
+export type RowCacheStats = { rows: number; pairs: number }
+
+export type RowCache = {
+  rowsForFile: (file: DiffFile | undefined, comments: Comment[]) => Row[]
+  maxLineWidth: (file: DiffFile | undefined) => number
+  stats: () => RowCacheStats
+  clear: () => void
+}
+
+function revisionOf(file: DiffFile): string {
+  let first = 2166136261
+  let second = 5381
+  let lines = 0
+
+  const mix = (text: string): void => {
+    for (let index = 0; index < text.length; index++) {
+      const code = text.charCodeAt(index)
+      first = Math.imul(first ^ code, 16777619)
+      second = (Math.imul(second, 33) ^ code) >>> 0
+    }
+  }
+
+  const mixNumber = (value: number): void => {
+    first = Math.imul(first ^ (value | 0), 16777619)
+    second = (Math.imul(second, 33) ^ (value | 0)) >>> 0
+  }
+
+  for (const hunk of file.hunks) {
+    mix(hunk.header)
+    mixNumber(hunk.lines.length)
+    for (const line of hunk.lines) {
+      lines++
+      mix(line.kind)
+      mixNumber(line.oldNo ?? -1)
+      mixNumber(line.newNo ?? -1)
+      mix(line.text)
+      mixNumber(line.text.length + 1)
+    }
+  }
+
+  return `${(first >>> 0).toString(36)}.${second.toString(36)}.${lines}`
+}
+
+/**
+ * A row build keyed by file identity and the comment set for that file, so a
+ * cursor move or a comment on another file reuses the exact same row array and
+ * Solid can skip the subtree. Word runs get their own bounded LRU because a
+ * comment edit rebuilds the rows while the diff text is unchanged.
+ */
+export function createRowCache(): RowCache {
+  let rows = new Map<string, Row[]>()
+  let pairs = new Map<string, [Run[], Run[]]>()
+  let widths = new WeakMap<DiffFile, number>()
+  let revisions = new WeakMap<DiffFile, string>()
+  let signatures = new WeakMap<Comment[], Map<string, string>>()
+
+  const revisionFor = (file: DiffFile): string => {
+    const hit = revisions.get(file)
+    if (hit !== undefined) return hit
+    const revision = revisionOf(file)
+    revisions.set(file, revision)
+    return revision
+  }
+
+  const signatureFor = (comments: Comment[], path: string): string => {
+    let byPath = signatures.get(comments)
+    if (!byPath) {
+      const grouped = new Map<string, string[]>()
+      for (const comment of comments) {
+        const list = grouped.get(comment.path)
+        if (list) list.push(commentKey(comment))
+        else grouped.set(comment.path, [commentKey(comment)])
+      }
+      byPath = new Map()
+      for (const [key, list] of grouped) byPath.set(key, list.join("\u0002"))
+      signatures.set(comments, byPath)
+    }
+    return byPath.get(path) ?? ""
+  }
+
+  const wordRuns: RunsFor = (before, after) => {
+    const key = `${before.length}:${after.length}:${before}${after}`
+    const hit = pairs.get(key)
+    if (hit) {
+      pairs.delete(key)
+      pairs.set(key, hit)
+      return hit
+    }
+    const value = changeRuns(before, after)
+    pairs.set(key, value)
+    if (pairs.size > PAIR_LIMIT) {
+      const oldest = pairs.keys().next().value
+      if (oldest !== undefined) pairs.delete(oldest)
+    }
+    return value
+  }
+
+  return {
+    rowsForFile(file, comments) {
+      if (!file) return EMPTY_ROWS
+      const key = `${file.path}\u0000${revisionFor(file)}\u0000${signatureFor(comments, file.path)}`
+      const hit = rows.get(key)
+      if (hit) {
+        rows.delete(key)
+        rows.set(key, hit)
+        return hit
+      }
+      const built = buildRows(file, comments, wordRuns)
+      rows.set(key, built)
+      if (rows.size > ROW_LIMIT) {
+        const oldest = rows.keys().next().value
+        if (oldest !== undefined) rows.delete(oldest)
+      }
+      return built
+    },
+
+    maxLineWidth(file) {
+      if (!file) return 0
+      const hit = widths.get(file)
+      if (hit !== undefined) return hit
+      const width = maxLineWidth(file)
+      widths.set(file, width)
+      return width
+    },
+
+    stats() {
+      return { rows: rows.size, pairs: pairs.size }
+    },
+
+    clear() {
+      rows = new Map()
+      pairs = new Map()
+      widths = new WeakMap()
+      revisions = new WeakMap()
+      signatures = new WeakMap()
+    },
+  }
+}
+
+function commentKey(comment: Comment): string {
+  return `${comment.id}\u0001${comment.side}\u0001${comment.line}\u0001${comment.status}\u0001${comment.quote}\u0001${comment.note}`
 }
 
 export type CommentIndex = {
