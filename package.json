@@ -6,13 +6,25 @@
   "bin": {
     "gitreview": "./bin/gitreview.ts"
   },
+  "files": [
+    "bin",
+    "src",
+    "dist",
+    "completions",
+    "man",
+    "README.md"
+  ],
   "scripts": {
     "dev": "bun run bin/gitreview.ts",
+    "build": "bun run scripts/build.ts",
     "test": "bun test",
     "typecheck": "tsc --noEmit",
     "bench": "bun run test/bench/bench.ts",
     "verify": "./scripts/verify.sh",
     "smoke": "./scripts/smoke-herdr.sh"
+  },
+  "engines": {
+    "bun": ">=1.3.0"
   },
   "dependencies": {
     "@opentui/core": "0.3.1",
