@@ -21,6 +21,7 @@ export type Persisted = {
   hideReviewed?: boolean
   pathFilter?: string
   marks?: string
+  macros?: string
   checklist?: PersistedChecklistItem[]
   startedAt?: number
   searchQuery?: string

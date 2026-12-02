@@ -54,6 +54,22 @@ export async function mapPool<T, R>(
   return results
 }
 
+export async function headSha(cwd: string): Promise<string | null> {
+  try {
+    return (await run(["rev-parse", "HEAD"], cwd)).trim()
+  } catch {
+    return null
+  }
+}
+
+export async function headMtimeMs(cwd: string): Promise<number> {
+  try {
+    return (await fs.stat(path.join(cwd, ".git", "HEAD"))).mtimeMs
+  } catch {
+    return 0
+  }
+}
+
 export async function repoRoot(cwd: string): Promise<string> {
   return (await run(["rev-parse", "--show-toplevel"], cwd)).trim()
 }

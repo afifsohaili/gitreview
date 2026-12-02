@@ -3,7 +3,8 @@ import { render } from "@opentui/solid"
 import { App } from "./app"
 import { formatJson, formatStat, formatVersion, HELP, parseArgs, readVersion } from "./cli"
 import { ConfigError, loadConfig, resolveConfig, type ResolvedConfig } from "./config"
-import { loadDiff, repoRoot, resolveBase, type DiffOptions } from "./git"
+import { headMtimeMs, headSha, loadDiff, repoRoot, resolveBase, type DiffOptions } from "./git"
+import { cacheKey, pruneCache, readCache, writeCache } from "./cache"
 import { limitFiles } from "./diff"
 import { prDiff, prInfo } from "./github"
 import { parsePatch } from "./patch"
@@ -73,10 +74,31 @@ async function run(argv: string[]): Promise<number> {
     diffBase = `PR #${info.number}`
     note = `${info.title} · ${info.headRefName} → ${info.baseRefName}`
   } else {
-    const loaded = await loadDiff(options)
-    files = loaded.files
-    note = loaded.note
-    diffBase = loaded.base
+    const key = cacheKey({
+      repo,
+      base: localBase,
+      head: await headSha(repo),
+      context: config.context,
+      pathspecs: config.pathspecs,
+      untracked: config.untracked,
+      staged: config.staged,
+      mergeBase: config.mergeBase,
+      since: config.since ?? null,
+      mtimeMs: await headMtimeMs(repo),
+    })
+    const cached = await readCache(key)
+    if (cached.hit) {
+      files = cached.files
+      note = "cache"
+      diffBase = localBase
+    } else {
+      const loaded = await loadDiff(options)
+      files = loaded.files
+      note = loaded.note
+      diffBase = loaded.base
+      void writeCache(key, files).catch(() => undefined)
+    }
+    void pruneCache({ maxBytes: 256 * 1024 * 1024 }).catch(() => undefined)
   }
 
   if (cli.json) {

@@ -98,8 +98,10 @@ import {
   describeMacro,
   keyEvent,
   keyToken,
+  parseMacros,
   playKeys,
   recordKey,
+  serializeMacros,
   startRecording,
   stopRecording,
   type KeyStroke,
@@ -221,7 +223,7 @@ export function App(props: AppProps) {
   const [focusMode, setFocusMode] = createSignal(false)
   const [focusIndex, setFocusIndex] = createSignal(0)
   const [seenHunks, setSeenHunks] = createSignal<Map<string, Set<number>>>(new Map())
-  const [macros, setMacros] = createSignal<MacroBook>({})
+  const [macros, setMacros] = createSignal<MacroBook>(parseMacros(props.state?.macros ?? ""))
   const [recording, setRecording] = createSignal<RecordingState | null>(null)
 
   let watcher: ReturnType<typeof watch> | null = null
@@ -593,6 +595,7 @@ export function App(props: AppProps) {
       searchQuery: searchQuery(),
       syntax: syntaxOn(),
       marks: serializeMarks(marks()),
+      macros: serializeMacros(macros()),
     })
   }
 
