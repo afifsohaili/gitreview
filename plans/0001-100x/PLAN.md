@@ -1,6 +1,6 @@
 # 0001 — gitreview 100x
 
-Status: awaiting approval
+Status: in progress (wave 1 of 10)
 Owner: integration session
 Date: 2026-12-02
 
@@ -10,101 +10,190 @@ A terminal reviewer for a branch diff: parse `git diff`, show a tree of changed
 paths, read one file at a time, queue line comments, send them to an opencode
 session.
 
-2,552 lines. 59 tests. Bun + OpenTUI + Solid. Single god-file: `src/app.tsx` (958 lines).
+2,552 lines at the start. Bun + OpenTUI + Solid. Single god-file (`src/app.tsx`,
+958 lines) split in Phase 0.
 
-## Baseline measured
+## Baseline measured (main @ Phase 0)
 
 | Thing | Now | Target |
 |---|---|---|
-| `parsePatch` on 3.6 MB / 48k lines | 7.4 ms | keep < 15 ms |
-| Startup on 191-file diff | one `git diff` + up to 300 sequential `git diff --no-index` spawns | one batched load, < 300 ms |
-| Keystroke re-render | rebuilds rows, tree, sorts and fuzzy arrays every key | p99 < 8 ms on 3.6 MB |
-| Tests | 59 | 250+ |
-| Review-workflow features | 6 keys | 20 capability workstreams |
+| `parsePatch` on 3.6 MB / 48k lines | 3.3 ms | keep < 15 ms |
+| Row build, every file (48k lines) | 22 ms | < 10 ms |
+| Single-file row build | 0.2 ms | < 1 ms |
+| Startup on 191-file diff | one `git diff` + up to 300 sequential spawns | one batch, < 300 ms |
+| Keystroke on 3.6 MB diff | rebuilds rows and runs | p99 < 8 ms |
+| Tests | 73 | 350+ |
+| Capability workstreams | 0 | 50 |
 
 ## Research that drives the plan
 
 1. **Review effectiveness** (Cisco/SmartBear, PSP study): defect detection collapses
-   above 200–400 LOC per review and above 60–90 minutes. Nothing in gitreview
-   measures either. This is the biggest untouched product axis.
+   above 200–400 LOC per review and above 60–90 minutes. Nothing measured either.
 2. **TUI conventions** (`monospace-design-tui`, `tui-design`): footer hints, `?` help,
    which-key for prefixes, quit ladder (`Esc` never quits), search vs filter are
-   different interactions, visual mode for ranges, keep selection stable on refresh.
-3. **TUI performance**: virtualize rows, cache derived rows, never build O(all) work per
-   keystroke, batch child-process work. Real-world wins in the 20–100x range.
-4. **opencode 2.4.3 live API** (verified on port 15001): `parentID=null` is the
-   documented roots filter; prompt body is `{ text, delivery, id? }`; a stable `id`
-   makes retries idempotent; `/api/session/active`, `/api/event`,
-   `/api/experimental/session/:id/wait` exist. Current client uses `roots=true`,
-   has no idempotency, no live status.
+   different interactions, visual mode for ranges, stable selection on refresh.
+3. **TUI performance**: virtualize, cache derived rows, never do O(all) work per
+   keystroke, batch child processes.
+4. **opencode 2.4.3 live API** (verified): `parentID=null` is the roots filter;
+   prompt body `{ text, delivery, id? }`; `/api/session/active`, `/api/event`,
+   `/api/experimental/session/:id/wait` exist.
 
 ## Constraints
 
-- Global contract: no unrequested code comments; TDD; conventional commits; typecheck after TS changes.
-- Repo policy is NEVER COMMIT. Feature work needs commits on throwaway branches to merge. Approval required.
-- `src/app.tsx` is a collision hotspot. Phase 0 splits it before any parallel work.
+- Global contract: no unrequested comments; TDD; conventional commits; typecheck after TS.
+- Repo policy is NEVER COMMIT. The user approved feature-branch commits in
+  `.worktrees/`, merged to main only by the integrator.
+- One worktree per workstream, one branch, one commit, one report.
 
-## Phase 0 — make the codebase parallel-ready (integrator, me)
+## Phase 0 — parallel-ready base (done)
 
-1. `src/ui/theme.ts` — colors, tokens, `NO_COLOR` detection.
-2. `src/ui/components.tsx` — pure presentational rows (tree, hunk, line, comment).
-3. `src/ui/overlays.tsx` — go-to-file, filter, composer, session picker, help slot.
-4. `src/ui/keys.ts` — pure `resolveKey(key, ctx) => Action | null`; no JSX; unit-tested.
-5. `src/review/model.ts` — rows/index builder, line lookup, comment index. Pure, tested.
-6. `src/app.tsx` shrinks to state + effects + dispatch (~300 lines).
-7. Add `test/bench/` harness printing parse, load, and key-dispatch timings.
-8. Commit: `refactor(ui): split the god component into theme, view, overlays, keys and model`.
+`src/ui/theme.ts`, `src/ui/components.tsx`, `src/ui/overlays.tsx`,
+`src/ui/keymap.ts`, `src/review/model.ts`, a slimmer `src/app.tsx`, a synthetic
+benchmark harness (`test/bench/bench.ts`) and a merge gate (`scripts/verify.sh`).
 
-Acceptance: 59 tests still pass, typecheck clean, no behaviour change.
+Commit `83f2abb`. 73 tests, typecheck, benches green.
 
-## Twenty workstreams
+## The 50 workstreams
 
-Each subagent gets one worktree, exclusive file ownership, its own tests, and a
-branch. Two waves: merge wave 1, rebase wave 2 on it, merge wave 2.
+Ten waves of five. Each wave merges into main before the next starts. `app.tsx`
+has exactly one owner per wave; every other workstream ships a module plus
+wiring notes.
 
-### Wave 1 — foundations and independent surfaces
+### Wave 1 — foundations (running)
 
 | # | Workstream | Owns | Acceptance |
 |---|---|---|---|
-| 1 | Review budget, timer, progress | `src/review/budget.ts`, `src/ui/budget.tsx` | LOC, elapsed, per-file LOC, 60/90-min warning, next-chunk action; tested |
-| 2 | Repo checklist | `src/review/checklist.ts`, `src/ui/checklist.tsx` | reads `.gitreview/checklist.md`, toggles, included in prompt; tested |
-| 3 | Comment severity + category | `src/comments.ts`, `src/ui/comment-badge.tsx` | 5 severities, 6 categories, cycle keys, grouped prompt; tested |
-| 6 | Git loader v2 | `src/git.ts`, `test/git.test.ts` | parallel untracked, `--staged`, `<a>..<b>`, `--since`, dedupe, 1 spawn for tracked; tested |
-| 7 | Render performance | `src/review/model.ts`, `src/app.tsx` (rows only) | precomputed runs, O(1) comment index, stable memo keys, p99 keystroke budget; bench test |
-| 8 | Search v2 + fuzzy index | `src/fuzzy.ts`, `src/search.ts` | content search `/` + `n`/`N`, smart-case, basename weighting, incremental index; tested |
-| 12 | Theme + accessibility | `src/ui/theme.ts`, `src/ui/theme-builtin.ts` | dark/light, `NO_COLOR`, 16-colour, colourblind-safe, ASCII glyph fallback; tested |
-| 13 | Syntax highlighting | `src/syntax.ts`, `src/ui/line-runs.ts` | tree-sitter/`SyntaxStyle` per language, graceful fallback, toggle; tested |
-| 16 | opencode client v2 | `src/opencode.ts`, `test/opencode.test.ts` | `parentID=null`, idempotent `id`, active status, wait, typed errors, retries; tested |
-| 19 | CLI + config | `src/cli.ts`, `src/config.ts`, `bin/gitreview.ts` | `--json`, `--stat`, `--version`, config file, `--help` from one source; tested |
+| 01 | Git loader v2 | `src/git.ts`, `test/git.test.ts` | bounded-parallel untracked (8), 1 MB skip, staged / merge-base / since, one tracked spawn; tested |
+| 02 | Render performance | `src/review/model.ts`, `src/app.tsx`, `test/model.test.ts`, `test/bench/bench.ts` | row cache, word-run LRU, stable references, keystroke budget; bench |
+| 03 | Comment taxonomy | `src/comments.ts`, `src/ui/comment-badge.tsx`, `test/comments.test.ts` | 5 severities, 6 categories, grouped prompt, badge; tested |
+| 04 | opencode client v2 | `src/opencode.ts`, `test/opencode.test.ts` | `parentID=null`, typed errors, retry policy, active, wait, SSE; tested via injected fetch |
+| 05 | CLI + config | `src/cli.ts`, `src/config.ts`, `src/main.tsx`, `bin/gitreview.ts`, `test/cli.test.ts` | validated flags, config precedence, `--json`, `--stat`, `--version`; tested |
 
-### Wave 2 — workflow depth and reading experience
+### Wave 2 — perception
 
 | # | Workstream | Owns | Acceptance |
 |---|---|---|---|
-| 4 | Range comments + suggestions | `src/review/selection.ts`, `src/ui/selection.tsx` | `V` range, multi-line comment, suggested replacement block; tested |
-| 5 | Export and clipboard | `src/export.ts` | markdown, JSON, GitHub body, `y` copy, `--export`; tested |
-| 9 | Large-diff mode | `src/diff.ts`, `src/patch.ts` | lazy hunks, fold unchanged, per-file summary, 10k-file guard; tested |
-| 10 | Help, footer, which-key, palette | `src/ui/help.tsx`, `src/ui/footer.tsx`, `src/ui/palette.tsx` | `?` help, contextual footer, prefix continuation popup, `:` palette; tested |
-| 11 | Remappable keymap + counts | `src/ui/keys.ts`, `src/config.ts` | user keymap JSON, counts (`5j`), marks, Esc quit ladder; tested |
-| 14 | Side-by-side, wrap, mouse | `src/ui/view.tsx`, `src/ui/mouse.ts` | side-by-side toggle, wrap, whitespace, click/scroll/drag; tested |
-| 15 | Better diffs | `src/highlight.ts`, `src/patch.ts` | char-level intra-line diff, moved-line detection, function context in hunk header; tested |
-| 17 | GitHub PR mode | `src/github.ts` | `gitreview pr <n>` via `gh`, submit review with comments, approve/request-changes; tested with fake `gh` |
-| 18 | State v2 | `src/state.ts` | atomic writes, schema migration, multiple sessions, undo/redo, `--resume`; tested |
-| 20 | Docs, CI, benchmarks | `README.md`, `.github/workflows/`, `test/bench/` | generated key table, benchmark harness, CI on push, coverage gate |
+| 06 | Search v2 | `src/search.ts`, `src/fuzzy.ts`, `test/search.test.ts`, `test/fuzzy.test.ts` | in-diff content search, `n`/`N`, smart case, basename weighting, incremental index |
+| 07 | Theme + a11y | `src/ui/theme.ts`, `src/ui/theme-builtin.ts`, `src/ui/theme-detect.ts`, `test/theme.test.ts` | dark/light, `NO_COLOR`, 16-colour, colourblind-safe, ASCII glyphs |
+| 08 | Syntax highlighting | `src/syntax.ts`, `src/ui/line-runs.ts`, `test/syntax.test.ts` | per-language tokens, graceful fallback, toggle, no layout shift |
+| 09 | Review budget | `src/review/budget.ts`, `src/ui/budget.tsx` | LOC, elapsed, LOC/hour, 60/90-min nudge, per-file cost; tested |
+| 10 | Checklist | `src/review/checklist.ts`, `src/ui/checklist.tsx` | repo checklist file, toggle, prompt inclusion; tested |
 
-## Merge protocol
+App owner: 09.
 
-1. Agent works only in `/…/gitreview/.worktrees/<id>`; commits one conventional commit.
-2. Agent runs `bun test` and `bun run typecheck` in its worktree; reports both.
-3. Integrator merges sequentially, resolving conflicts in favour of both features.
-4. After each merge: full suite + typecheck. On red, revert that merge and send the agent a fix brief.
-5. Plan doc updated with commit SHAs and divergences.
+### Wave 3 — workflow
+
+| # | Workstream | Owns | Acceptance |
+|---|---|---|---|
+| 11 | Range comments + suggestions | `src/review/selection.ts`, `src/ui/selection.tsx`, `test/selection.test.ts` | visual range, multi-line comment, suggested replacement |
+| 12 | Export | `src/export.ts`, `test/export.test.ts` | markdown, JSON, GitHub review body, file/clipboard payload |
+| 13 | Large-diff mode | `src/diff.ts`, `test/diff.test.ts` | lazy hunks, fold unchanged, per-file summary, 10k-file guard |
+| 14 | Help + footer + palette | `src/ui/help.tsx`, `src/ui/footer.tsx`, `src/ui/palette.tsx`, `test/palette.test.ts` | `?`, contextual footer, prefix popup, command palette |
+| 15 | State v2 | `src/state.ts`, `test/state.test.ts` | atomic write, schema migration, resume, undo/redo, lock |
+
+App owner: 11.
+
+### Wave 4 — reading
+
+| # | Workstream | Owns | Acceptance |
+|---|---|---|---|
+| 16 | Remappable keymap + counts | `src/ui/keys.ts`, `src/config.ts`, `test/keys.test.ts` | user keymap JSON, `5j`, leader, Esc ladder |
+| 17 | Side-by-side + mouse | `src/ui/view.tsx`, `src/ui/mouse.ts`, `test/view.test.ts` | split view, wrap, click, wheel, drag select |
+| 18 | Diff quality | `src/highlight.ts`, `src/patch.ts`, `test/highlight.test.ts`, `test/patch.test.ts` | char-level runs, moved lines, function context |
+| 19 | GitHub PR mode | `src/github.ts`, `test/github.test.ts` | `gitreview pr <n>` via `gh`, submit review, verdicts |
+| 20 | Docs + CI | `README.md`, `.github/workflows/`, `test/bench/README.md` | generated key table, CI, benchmarks documented |
+
+App owner: 17.
+
+### Wave 5 — judgement
+
+| # | Workstream | Owns | Acceptance |
+|---|---|---|---|
+| 21 | Review analytics | `src/review/analytics.ts`, `test/analytics.test.ts` | time/file, LOC/hour, comment yield, history |
+| 22 | Chunking | `src/review/chunks.ts`, `test/chunks.test.ts` | split >400 LOC into ordered chunks with progress |
+| 23 | Risk + test gap | `src/review/risk.ts`, `test/risk.test.ts` | rank by size, churn, sensitive path, tests touched |
+| 24 | Author notes | `src/review/notes.ts`, `test/notes.test.ts` | read repo notes file, attach to files, include in prompt |
+| 25 | Vim operators + visual | `src/ui/operators.ts`, `test/operators.test.ts` | counts, `d`/`y`/`>` on ranges, visual mode |
+
+App owner: 25.
+
+### Wave 6 — focus
+
+| # | Workstream | Owns | Acceptance |
+|---|---|---|---|
+| 26 | Focus mode | `src/review/focus.ts`, `test/focus.test.ts` | next unreviewed hunk, hides the rest, progress |
+| 27 | Comment ops | `src/review/comment-ops.ts`, `test/comment-ops.test.ts` | dedupe, apply-to-all, move, merge |
+| 28 | Memory budget | `src/review/memory.ts`, `test/memory.test.ts` | byte budget, unload far files, RSS report |
+| 29 | Streaming load | `src/git-stream.ts`, `test/git-stream.test.ts` | first frame before full parse, incremental append |
+| 30 | Marks + jumplist | `src/ui/jumps.ts`, `test/jumps.test.ts` | `m{a-z}`, `'{a-z}`, ctrl+o/ctrl+i |
+
+App owner: 26.
+
+### Wave 7 — infrastructure
+
+| # | Workstream | Owns | Acceptance |
+|---|---|---|---|
+| 31 | Background indexer | `src/worker/indexer.ts`, `test/indexer.test.ts` | worker builds file/line index off the render thread |
+| 32 | Disk diff cache | `src/cache.ts`, `test/cache.test.ts` | keyed by base+head+mtime, instant reload, eviction |
+| 33 | Binary/image diff | `src/binary.ts`, `test/binary.test.ts` | size, hash, image dimensions, clear placeholder |
+| 34 | Submodule diff | `src/submodule.ts`, `test/submodule.test.ts` | pointer changes, commit range summary |
+| 35 | Macros | `src/ui/macros.ts`, `test/macros.test.ts` | record, replay, named macros |
+
+App owner: 35.
+
+### Wave 8 — navigation
+
+| # | Workstream | Owns | Acceptance |
+|---|---|---|---|
+| 36 | Command mode | `src/ui/commands.ts`, `test/commands.test.ts` | `:`, history, completion, scriptable actions |
+| 37 | Multi-select + bulk | `src/review/bulk.ts`, `test/bulk.test.ts` | mark files, bulk reviewed/hide/send |
+| 38 | Outline | `src/ui/outline.tsx`, `test/outline.test.ts` | hunk/comment minimap, click to jump |
+| 39 | Quickfix list | `src/ui/quickfix.tsx`, `test/quickfix.test.ts` | all comments/todos in one list, jump |
+| 40 | Blame gutter | `src/blame.ts`, `test/blame.test.ts` | per-line author and age, cached |
+
+App owner: 36.
+
+### Wave 9 — context
+
+| # | Workstream | Owns | Acceptance |
+|---|---|---|---|
+| 41 | File history | `src/history.ts`, `test/history.test.ts` | `git log -p -- file` view, commit picker |
+| 42 | Resolver | `src/resolve.ts`, `test/resolve.test.ts` | jump to imported file if in diff, else `$EDITOR` |
+| 43 | Whitespace | `src/whitespace.ts`, `test/whitespace.test.ts` | tabs, EOL, trailing space, ignore-whitespace |
+| 44 | Commit review | `src/commits.ts`, `test/commits.test.ts` | commit list, one commit at a time, progress |
+| 45 | Ticket links | `src/tickets.ts`, `test/tickets.test.ts` | extract Linear/Jira/GitHub refs from branch + log |
+
+App owner: 41.
+
+### Wave 10 — edges and shipping
+
+| # | Workstream | Owns | Acceptance |
+|---|---|---|---|
+| 46 | GitLab MR mode | `src/gitlab.ts`, `test/gitlab.test.ts` | `gitreview mr <n>` via `glab`, submit |
+| 47 | Clipboard + stdin | `src/clipboard.ts`, `src/stdin.ts`, `test/clipboard.test.ts` | OSC52 over SSH, `--diff-file -` |
+| 48 | Safety | `src/safety.ts`, `test/safety.test.ts` | strip ANSI/control chars, redact secrets, safe paths |
+| 49 | Fuzz + snapshot | `test/fuzz/`, `test/snapshot/`, `scripts/fuzz.ts` | generated patch inputs, rendered-frame snapshots |
+| 50 | Packaging | `scripts/build.ts`, `completions/`, `man/`, `test/completions.test.ts` | `bun build --compile`, zsh/bash/fish, man page |
+
+App owner: 47.
+
+## Per-wave protocol
+
+1. Spawn five agents, one worktree each, disjoint file sets.
+2. Wait for all five. Each report must contain a red test output and green gates.
+3. Merge sequentially into main (`--no-ff`), running `./scripts/verify.sh` after each.
+4. Wire the wave's modules into `src/app.tsx` once, as the app owner's diff lands.
+5. Run an adversarial verifier on the merged wave: spec coverage, mutation checks on
+   three tests (break the code, confirm red), and a behaviour read of `src/app.tsx`.
+6. Record divergences and commit SHAs in this file. Rebase the next worktrees on main.
 
 ## Definition of 100x
 
 Not a claim about speed. A claim about surface area and effectiveness:
 
-- 5 pillars that did not exist: review effectiveness, scale, interaction, reading, integration.
+- 50 workstreams across effectiveness, scale, interaction, reading, integration,
+  judgement, focus, infrastructure, navigation, context, safety and shipping.
 - Every research-backed review rule is enforced by the tool, not by memory.
-- Every new module has tests; every key has a visible path; every action is undoable or confirmed.
-- Startup and keystroke budgets are measured in a bench harness, not asserted.
+- Every new module has tests; every key has a visible path; every destructive
+  action is undoable or confirmed.
+- Startup and keystroke budgets are measured, not asserted.
