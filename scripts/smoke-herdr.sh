@@ -171,6 +171,15 @@ expect "files ·" "n jumps to the next match"
 send H
 expect "syntax off" "H toggles syntax highlighting"
 
+send B
+expect "blame" "B shows the blame gutter"
+send B
+expect "blame off" "B hides the blame gutter"
+
+send ctrl+q
+expect "quickfix ·" "ctrl+q opens the quickfix list"
+send escape
+
 herdr pane send-text "$pane" "?"
 sleep 0.4
 expect "keys ·" "? opens the help overlay"

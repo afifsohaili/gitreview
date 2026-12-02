@@ -21,7 +21,7 @@ import {
 } from "./comments"
 import { buildTree, type TreeRow } from "./tree"
 import { applyNoiseFilter, applyPathFilter, applyReviewedFilter, compilePathFilter } from "./filter"
-import { loadDiff, type DiffOptions } from "./git"
+import { headSha, loadDiff, type DiffOptions } from "./git"
 import { listSessions, sendPrompt, sessionLabel, type Session } from "./opencode"
 import { saveState, stateDir, type Persisted } from "./state"
 import { C, STATUS_COLOR, applyPalette, resolvePalette } from "./ui/theme"
@@ -77,6 +77,7 @@ import {
   summarizeOps,
 } from "./review/comment-ops"
 import { formatBytes, formatRatio, memoryReport } from "./review/memory"
+import { blameCacheKey, blameGutter, blameRange, readBlameCache, writeBlameCache } from "./blame"
 import {
   back as jumpBack,
   canBack,
@@ -109,6 +110,15 @@ import {
   type RecordingState,
 } from "./ui/macros"
 import { BudgetLine, BudgetPanel } from "./ui/budget"
+import { QuickfixPanel } from "./ui/quickfix"
+import {
+  buildQuickfix,
+  filterQuickfix,
+  itemAt as quickfixItemAt,
+  nextItem as quickfixNext,
+  prevItem as quickfixPrev,
+} from "./ui/quickfix-model"
+import { bulkMarkReviewed, bulkSend, checkBulk, togglePath, type Selection } from "./review/bulk"
 import { ComposerOverlay, FilterOverlay, GoToOverlay, PickerOverlay, SearchOverlay } from "./ui/overlays"
 import { SelectionBar } from "./ui/selection"
 import {
@@ -239,6 +249,11 @@ export function App(props: AppProps) {
   const [focusIndex, setFocusIndex] = createSignal(0)
   const [seenHunks, setSeenHunks] = createSignal<Map<string, Set<number>>>(new Map())
   const [macros, setMacros] = createSignal<MacroBook>(parseMacros(props.state?.macros ?? ""))
+  const [fileSelection, setFileSelection] = createSignal<Selection>({ paths: [] })
+  const [quickfixOpen, setQuickfixOpen] = createSignal(false)
+  const [quickfixCursor, setQuickfixCursor] = createSignal(0)
+  const [blameOn, setBlameOn] = createSignal(false)
+  const [blameCells, setBlameCells] = createSignal<Map<number, string>>(new Map())
   const [recording, setRecording] = createSignal<RecordingState | null>(null)
 
   let watcher: ReturnType<typeof watch> | null = null
@@ -390,6 +405,9 @@ export function App(props: AppProps) {
     describeProgress(playlistState(), estimateMinutes(playlistState().remainingLoc)),
   )
   const gaps = createMemo(() => testGaps(allFiles()))
+  const quickfixItems = createMemo(() =>
+    buildQuickfix({ comments: comments(), gaps: gaps(), marks: marks(), files: allFiles() }),
+  )
   const currentRisk = createMemo(() =>
     riskScore(currentFile() ?? { path: "", oldPath: "", status: "modified", additions: 0, deletions: 0, hunks: [], binary: false }, {
       diffPaths: allFiles().map((file) => file.path),
@@ -423,6 +441,50 @@ export function App(props: AppProps) {
     setCursor(index >= 0 ? index : 0)
     setTop(Math.max(0, index - 2))
     if (record) setJumps(pushJump(jumps(), mark))
+  }
+
+  const lastLineNumber = (file: DiffFile | undefined): number => {
+    if (!file) return 0
+    let last = 0
+    for (const hunk of file.hunks) {
+      for (const line of hunk.lines) last = Math.max(last, line.newNo ?? line.oldNo ?? 0)
+    }
+    return last
+  }
+
+  const toggleBlame = async () => {
+    if (blameOn()) {
+      setBlameOn(false)
+      return setStatus("blame off")
+    }
+    const file = currentFile()
+    if (!file) return
+    const end = lastLineNumber(file)
+    if (end < 1) return setStatus("nothing to blame")
+    setBlameOn(true)
+    setStatus(`blame ${file.path}…`)
+    try {
+      const head = await headSha(props.repo)
+      const key = blameCacheKey(props.repo, file.path, head)
+      const cached = await readBlameCache(key)
+      let entries
+      if (cached.hit) entries = cached.entries
+      else {
+        const read = await blameRange({ cwd: props.repo, path: file.path, start: 1, end })
+        if (!read.ok) {
+          setBlameOn(false)
+          return setStatus(read.message)
+        }
+        entries = read.entries
+        void writeBlameCache(key, entries).catch(() => undefined)
+      }
+      const cells = blameGutter(entries, end, { width: 9 })
+      setBlameCells(new Map(cells.map((cell) => [cell.line, cell.text])))
+      setStatus(`blame ${file.path}`)
+    } catch (caught) {
+      setBlameOn(false)
+      setError((caught as Error).message)
+    }
   }
 
   const submitGithub = async () => {
@@ -527,6 +589,26 @@ export function App(props: AppProps) {
       case "risk-sort":
         setRiskSort((value) => !value)
         return setStatus(riskSort() ? "tree sorted by risk" : "tree sorted by path")
+      case "quickfix":
+        setQuickfixOpen(true)
+        setQuickfixCursor(0)
+        return
+      case "bulk-reviewed": {
+        const guard = checkBulk(fileSelection())
+        if (!guard.ok) return setStatus(guard.reason === "empty" ? "nothing selected" : guard.reason)
+        setReviewed((set) => bulkMarkReviewed(fileSelection(), set))
+        persist()
+        return setStatus(`${fileSelection().paths.length} marked reviewed`)
+      }
+      case "bulk-send": {
+        const list = bulkSend(comments(), fileSelection())
+        if (list.length === 0) return setStatus("no queued comments in the selection")
+        void sendComments(list)
+        return
+      }
+      case "bulk-clear":
+        setFileSelection({ paths: [] })
+        return setStatus("selection cleared")
       case "comment-merge": {
         const result = mergeDuplicates(comments())
         setComments(result.comments)
@@ -1052,10 +1134,7 @@ export function App(props: AppProps) {
     setStatus(`comment queued · ${draftSeverity()}/${draftCategory()}`)
   }
 
-  const send = async (only?: Comment) => {
-    if (only?.status === "detached") return setStatus("that comment lost its line — delete it or move it")
-    const list = only ? [only] : queued()
-    if (list.length === 0) return setStatus("nothing to send")
+  const sendComments = async (list: Comment[]) => {
     const target = session()
     if (!target) {
       setStatus("no target session — press o")
@@ -1085,6 +1164,13 @@ export function App(props: AppProps) {
     } catch (caught) {
       setError((caught as Error).message)
     }
+  }
+
+  const send = async (only?: Comment) => {
+    if (only?.status === "detached") return setStatus("that comment lost its line — delete it or move it")
+    const list = only ? [only] : queued()
+    if (list.length === 0) return setStatus("nothing to send")
+    await sendComments(list)
   }
 
   const openPicker = async () => {
@@ -1478,6 +1564,27 @@ export function App(props: AppProps) {
         setDragAnchor(null)
         return setStatus(split() ? "side by side" : "unified")
       }
+      if (key.ctrl && name === "q") {
+        setQuickfixOpen((value) => !value)
+        setQuickfixCursor(0)
+        return
+      }
+      if (quickfixOpen()) {
+        if (name === "escape" || name === "q") return setQuickfixOpen(false)
+        if (name === "j" || name === "down") {
+          return setQuickfixCursor((index) => quickfixNext(quickfixItems(), index))
+        }
+        if (name === "k" || name === "up") {
+          return setQuickfixCursor((index) => quickfixPrev(quickfixItems(), index))
+        }
+        if (name === "return") {
+          const item = quickfixItemAt(quickfixItems(), quickfixCursor())
+          setQuickfixOpen(false)
+          if (item) jumpToMark({ path: item.path, line: item.line, side: "new" }, true)
+          return
+        }
+        return
+      }
       if (key.ctrl && name === "x") {
         setChecklistOpen((value) => !value)
         return
@@ -1593,6 +1700,10 @@ export function App(props: AppProps) {
         if (parseOperator("y", "")?.operator === "yank") return upper || name === "Y" ? yankFile() : yankLine()
       }
 
+      if (name === "space") {
+        setFileSelection((value) => togglePath(value, currentPath()))
+        return
+      }
       if (name === "m") return setPending("m")
       if (name === "'" || name === "quote" || key.sequence === "'") return setPending("'")
       if (name === "@" || name === "at" || key.sequence === "@") return setPending("@")
@@ -1640,6 +1751,10 @@ export function App(props: AppProps) {
       if (name === "n" || name === "N") return stepMatch(upper ? -1 : 1)
       if (name === "q" && upper) return setPending("Q")
       if (name === "q") return quit()
+      if (name === "b" && upper) {
+        void toggleBlame()
+        return
+      }
       if (name === "x" && upper) {
         const list = gaps()
         return setStatus(
@@ -1893,6 +2008,11 @@ export function App(props: AppProps) {
                       line={row.line}
                       runs={row.runs}
                       syntax={syntaxOn() ? highlight(row.line.text, language()) : null}
+                  blame={
+                    blameOn()
+                      ? blameCells().get(row.line.newNo ?? row.line.oldNo ?? 0)
+                      : undefined
+                  }
                       selected={bodyTop() + index() === cursor()}
                       left={left()}
                       width={contentWidth()}
@@ -2064,6 +2184,16 @@ export function App(props: AppProps) {
           height={dimensions().height}
           query={helpQuery()}
           cursor={helpCursor()}
+        />
+      </Show>
+
+      <Show when={quickfixOpen()}>
+        <QuickfixPanel
+          items={quickfixItems()}
+          cursor={quickfixCursor()}
+          start={Math.max(0, Math.min(quickfixCursor() - 5, Math.max(0, quickfixItems().length - 12)))}
+          height={12}
+          width={dimensions().width}
         />
       </Show>
 

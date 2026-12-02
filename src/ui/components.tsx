@@ -95,6 +95,7 @@ export function LineView(props: {
   line: DiffLine
   runs: Run[] | null
   syntax?: Token[] | null
+  blame?: string
   selected: boolean
   left: number
   width: number
@@ -108,6 +109,7 @@ export function LineView(props: {
       : null
   return (
     <text wrapMode="none" bg={props.selected ? C.selected : background}>
+      {props.blame ? <Span fg={C.reviewed}>{props.blame}</Span> : null}
       <Span fg={props.selected ? C.accent : C.dim}>{String(line.oldNo ?? "").padStart(4)}</Span>
       <Span fg={C.dim}> </Span>
       <Span fg={props.selected ? C.accent : C.muted}>{String(line.newNo ?? "").padStart(4)}</Span>
