@@ -72,6 +72,23 @@ five=$(pos)
 [ $((five - start)) -eq 5 ] || fail "5j moved $((five - start)) rows, expected 5"
 echo "ok: 5j moves by a count"
 
+send Q
+send a
+expect "recording @a" "Q a starts recording macro a"
+send j j
+send Q
+expect "recorded @a (2 keys" "Q stops recording and reports the key count"
+send g g
+replay_start=$(pos)
+herdr pane send-text "$pane" "@"
+sleep 0.3
+herdr pane send-keys "$pane" a
+sleep 0.4
+expect "played @a (2 keys)" "replaying @a reports its key count"
+replayed=$(pos)
+[ $((replayed - replay_start)) -eq 2 ] || fail "@a replayed $((replayed - replay_start)) rows, expected 2"
+echo "ok: @a replays j j"
+
 send V
 expect "select " "V starts a range"
 send j

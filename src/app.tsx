@@ -92,6 +92,20 @@ import {
   type Mark,
   type Marks,
 } from "./ui/jumps"
+import {
+  MacroError,
+  canPlay,
+  describeMacro,
+  keyEvent,
+  keyToken,
+  playKeys,
+  recordKey,
+  startRecording,
+  stopRecording,
+  type KeyStroke,
+  type MacroBook,
+  type RecordingState,
+} from "./ui/macros"
 import { BudgetLine, BudgetPanel } from "./ui/budget"
 import { ComposerOverlay, FilterOverlay, GoToOverlay, PickerOverlay, SearchOverlay } from "./ui/overlays"
 import { SelectionBar } from "./ui/selection"
@@ -207,9 +221,14 @@ export function App(props: AppProps) {
   const [focusMode, setFocusMode] = createSignal(false)
   const [focusIndex, setFocusIndex] = createSignal(0)
   const [seenHunks, setSeenHunks] = createSignal<Map<string, Set<number>>>(new Map())
+  const [macros, setMacros] = createSignal<MacroBook>({})
+  const [recording, setRecording] = createSignal<RecordingState | null>(null)
 
   let watcher: ReturnType<typeof watch> | null = null
   let watchTimer: ReturnType<typeof setTimeout> | null = null
+  let dispatchKey: ((key: KeyStroke) => void) | null = null
+  let replayRefusal = ""
+  const activeMacros: string[] = []
   const fileMs = new Map<string, number>()
   let fileSince = Date.now()
   let lastPath = props.initialFiles[0]?.path ?? ""
@@ -1031,16 +1050,67 @@ export function App(props: AppProps) {
       })
   }
 
+  const startMacro = (key: string) => {
+    setRecording(startRecording(macros(), key))
+    setError("")
+    setStatus(`recording @${key} · Q stops`)
+  }
+
+  const stopMacro = (state: RecordingState) => {
+    const result = stopRecording(state)
+    setMacros(result.book)
+    setRecording(null)
+    setStatus(`recorded ${describeMacro(state.key, result.macro)}`)
+  }
+
+  const replayMacro = (key: string) => {
+    if (activeMacros.length === 0) replayRefusal = ""
+    setError("")
+    if (!canPlay(macros(), key)) {
+      setStatus(`macro @${key} is not recorded · Q ${key} records one`)
+      return
+    }
+    let keys: string[]
+    try {
+      keys = playKeys(macros()[key], { key, active: activeMacros })
+    } catch (caught) {
+      const message = caught instanceof MacroError ? caught.message : String(caught)
+      replayRefusal = message
+      setError(message)
+      return
+    }
+    activeMacros.push(key)
+    try {
+      for (const token of keys) {
+        dispatchKey?.(keyEvent(token))
+        if (replayRefusal) return
+      }
+    } finally {
+      activeMacros.pop()
+    }
+    setStatus(`played @${key} (${keys.length} keys)`)
+  }
+
   usePaste((event: any) => {
     const text = typeof event === "string" ? event : (event?.text ?? "")
     if (composer() && text) setDraft((value) => value + text)
   })
 
   useKeyboard(
-    (key) => {
+    function onKey(key: KeyStroke) {
+      dispatchKey = onKey
       const name = key.name
       // Terminals disagree on shift: some report "J", some "j" with shift.
       const upper = key.shift === true || (typeof key.sequence === "string" && /^[A-Z]$/.test(key.sequence))
+
+      const activeRecording = recording()
+      if (activeRecording && activeMacros.length === 0) {
+        if (upper && name === "q") {
+          stopMacro(activeRecording)
+          return
+        }
+        setRecording(recordKey(activeRecording, keyToken(key)))
+      }
 
       if (helpOpen()) {
         if (name === "escape" || name === "q" || key.sequence === "?") {
@@ -1358,6 +1428,16 @@ export function App(props: AppProps) {
         if (name === "a") return foldDir("toggle")
         return
       }
+      if (pending() === "Q") {
+        setPending("")
+        if (/^[a-z]$/.test(name)) return startMacro(name)
+        return setStatus("macro key must be one letter a-z")
+      }
+      if (pending() === "@") {
+        setPending("")
+        if (/^[a-z]$/.test(name)) return replayMacro(name)
+        return setStatus("macro key must be one letter a-z")
+      }
 
       if ((name === "y" || name === "Y") && !key.ctrl && !key.meta) {
         if (parseOperator("y", "")?.operator === "yank") return upper || name === "Y" ? yankFile() : yankLine()
@@ -1365,6 +1445,7 @@ export function App(props: AppProps) {
 
       if (name === "m") return setPending("m")
       if (name === "'" || name === "quote" || key.sequence === "'") return setPending("'")
+      if (name === "@" || name === "at" || key.sequence === "@") return setPending("@")
       if (key.ctrl && name === "o") {
         if (!canBack(jumps())) return setStatus("no jump back")
         const next = jumpBack(jumps())
@@ -1407,6 +1488,7 @@ export function App(props: AppProps) {
         return
       }
       if (name === "n" || name === "N") return stepMatch(upper ? -1 : 1)
+      if (name === "q" && upper) return setPending("Q")
       if (name === "q") return quit()
       if (name === "x" && upper) {
         const list = gaps()
@@ -1693,6 +1775,7 @@ export function App(props: AppProps) {
             {noise() ? " · noise hidden" : ""}
             {hideReviewed() ? " · reviewed hidden" : ""}
             {pathFilter() ? ` · /${pathFilter()}/` : ""}
+            {recording() ? ` · recording @${recording()!.key}` : ""}
           </Span>
           <BudgetLine
             state={budgetVerdict()}
