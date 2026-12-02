@@ -138,7 +138,9 @@ export function App(props: AppProps) {
 
   const [allFiles, setAllFiles] = createSignal<DiffFile[]>(props.initialFiles)
   const [noise, setNoise] = createSignal(props.state?.noiseFilter ?? false)
-  const [comments, setComments] = createSignal<Comment[]>(props.state?.comments ?? [])
+  const [comments, setComments] = createSignal<Comment[]>(
+    reanchor(props.state?.comments ?? [], props.initialFiles),
+  )
   const [reviewed, setReviewed] = createSignal<Set<string>>(new Set(props.state?.reviewed ?? []))
   const [collapsed, setCollapsed] = createSignal<Set<string>>(new Set(props.state?.collapsed ?? []))
   const [session, setSession] = createSignal<Session | null>(
