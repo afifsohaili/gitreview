@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { parsePatch } from "../src/patch"
+import { parsePatch, parsePatchDetailed } from "../src/patch"
 
 const MODIFIED = `diff --git a/src/a.ts b/src/a.ts
 index 1234567..89abcde 100644
@@ -126,5 +126,126 @@ describe("parsePatch", () => {
 
   it("returns nothing for empty input", () => {
     expect(parsePatch("")).toEqual([])
+  })
+})
+
+const MODE_ONLY = `diff --git a/run.sh b/run.sh
+old mode 100644
+new mode 100755
+`
+
+const RENAME_SCORE = `diff --git a/lib/before.ts b/lib/after.ts
+similarity index 87%
+rename from lib/before.ts
+rename to lib/after.ts
+index 1234567..89abcde 100644
+--- a/lib/before.ts
++++ b/lib/after.ts
+@@ -1,2 +1,2 @@
+ keep
+-old
++new
+`
+
+describe("parsePatchDetailed", () => {
+  it("returns the same files as parsePatch", () => {
+    expect(parsePatchDetailed(MODIFIED).files).toEqual(parsePatch(MODIFIED))
+  })
+
+  it("returns empty files and clean diagnostics for empty input", () => {
+    expect(parsePatchDetailed("")).toEqual({
+      files: [],
+      diagnostics: { warnings: [], unknownHeaders: 0, binaryFiles: 0 },
+    })
+  })
+
+  it("reads CRLF patches without carriage returns in the lines", () => {
+    const { files, diagnostics } = parsePatchDetailed(MODIFIED.replace(/\n/g, "\r\n"))
+    expect(files).toHaveLength(1)
+    expect(files[0].hunks).toHaveLength(2)
+    expect(files[0].hunks[0].lines[0]).toEqual({
+      kind: "context",
+      text: "const a = 1",
+      oldNo: 1,
+      newNo: 1,
+    })
+    expect(files[0].hunks[0].header).toBe("@@ -1,4 +1,4 @@")
+    expect(diagnostics).toEqual({ warnings: [], unknownHeaders: 0, binaryFiles: 0 })
+  })
+
+  it("reads a patch with no trailing newline", () => {
+    const { files, diagnostics } = parsePatchDetailed(MODIFIED.trimEnd())
+    expect(files).toHaveLength(1)
+    expect(files[0].additions).toBe(2)
+    expect(diagnostics.warnings).toEqual([])
+  })
+
+  it("skips the no-newline marker without a warning", () => {
+    const patch = MODIFIED.replace(" const d = 4\n", " const d = 4\n\\ No newline at end of file\n")
+    const { files, diagnostics } = parsePatchDetailed(patch)
+    expect(files[0].hunks[0].lines.at(-1)?.text).toBe("const d = 4")
+    expect(diagnostics).toEqual({ warnings: [], unknownHeaders: 0, binaryFiles: 0 })
+  })
+
+  it("unquotes a path with spaces and reports no warning", () => {
+    const { files, diagnostics } = parsePatchDetailed(QUOTED)
+    expect(files[0].path).toBe("dir with space/x.ts")
+    expect(diagnostics.warnings).toEqual([])
+  })
+
+  it("reads a rename with a similarity score", () => {
+    const { files, diagnostics } = parsePatchDetailed(RENAME_SCORE)
+    expect(files[0].status).toBe("renamed")
+    expect(files[0].path).toBe("lib/after.ts")
+    expect(files[0].oldPath).toBe("lib/before.ts")
+    expect(diagnostics.warnings).toEqual([])
+  })
+
+  it("keeps a mode-only change as a file with no hunks", () => {
+    const { files, diagnostics } = parsePatchDetailed(MODE_ONLY)
+    expect(files).toHaveLength(1)
+    expect(files[0]).toMatchObject({ path: "run.sh", status: "modified", additions: 0, deletions: 0 })
+    expect(files[0].hunks).toEqual([])
+    expect(diagnostics).toEqual({ warnings: [], unknownHeaders: 0, binaryFiles: 0 })
+  })
+
+  it("counts binary files in the diagnostics", () => {
+    const { files, diagnostics } = parsePatchDetailed(BINARY + MODIFIED)
+    expect(files).toHaveLength(2)
+    expect(diagnostics.binaryFiles).toBe(1)
+    expect(diagnostics.warnings).toEqual([])
+  })
+
+  it("does not treat literal binary payload lines as unknown headers", () => {
+    const patch = `diff --git a/logo.png b/logo.png
+index 1234567..89abcde 100644
+GIT binary patch
+literal 12
+zcmZQzU|?Vb00000
+`
+    const { files, diagnostics } = parsePatchDetailed(patch)
+    expect(files[0].binary).toBe(true)
+    expect(diagnostics.unknownHeaders).toBe(0)
+    expect(diagnostics.warnings).toEqual([])
+  })
+
+  it("keeps a malformed patch's files and warns instead of throwing", () => {
+    const patch = `diff --git a/src/broken.ts b/src/broken.ts
+this header is not known
+@@ not a hunk @@
+-orphan deletion
+`
+    const { files, diagnostics } = parsePatchDetailed(patch)
+    expect(files).toHaveLength(1)
+    expect(files[0].path).toBe("src/broken.ts")
+    expect(diagnostics.unknownHeaders).toBe(3)
+    expect(diagnostics.warnings).toHaveLength(3)
+  })
+
+  it("warns when a diff header has no two paths", () => {
+    const { files, diagnostics } = parsePatchDetailed("diff --git onlyone\n")
+    expect(files).toHaveLength(1)
+    expect(diagnostics.unknownHeaders).toBe(1)
+    expect(diagnostics.warnings).toHaveLength(1)
   })
 })
