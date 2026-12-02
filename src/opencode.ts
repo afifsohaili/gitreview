@@ -223,8 +223,10 @@ async function postWithRetry(pathname: string, body: unknown): Promise<Response>
       if (response.status < 500) return response
       last = await failure(pathname, response)
     } catch (error) {
-      if (!(error instanceof OpencodeError) || !error.retryable) throw error
-      last = error
+      // A transport failure cannot tell us whether the server consumed the
+      // prompt. Retrying could post the review twice, so report it instead.
+      const reason = error instanceof Error ? error.message : String(error)
+      throw new OpencodeError(pathname, 0, `${reason} — delivery unknown; check the session before resending`)
     }
   }
   throw last ?? new OpencodeError(pathname, 0, "no response")

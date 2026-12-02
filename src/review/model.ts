@@ -200,7 +200,7 @@ export function createRowCache(): RowCache {
 }
 
 function commentKey(comment: Comment): string {
-  return `${comment.id}\u0001${comment.side}\u0001${comment.line}\u0001${comment.status}\u0001${comment.quote}\u0001${comment.note}`
+  return `${comment.id}\u0001${comment.side}\u0001${comment.line}\u0001${comment.status}\u0001${comment.severity ?? ""}\u0001${comment.category ?? ""}\u0001${comment.quote}\u0001${comment.note}`
 }
 
 export type CommentIndex = {

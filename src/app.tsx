@@ -24,7 +24,18 @@ import { applyNoiseFilter, applyPathFilter, applyReviewedFilter, compilePathFilt
 import { loadDiff, type DiffOptions } from "./git"
 import { listSessions, sendPrompt, sessionLabel, type Session } from "./opencode"
 import { saveState, type Persisted } from "./state"
-import { C, STATUS_COLOR } from "./ui/theme"
+import { C, STATUS_COLOR, applyPalette, resolvePalette } from "./ui/theme"
+import { detectBackground, detectColorDepth } from "./ui/theme-detect"
+import { highlight, languageForPath } from "./syntax"
+import path from "node:path"
+import {
+  CHECKLIST_PATH,
+  checklistPrompt,
+  readChecklistFile,
+  toggleItem,
+  type ChecklistItem,
+} from "./review/checklist"
+import { ChecklistPanel } from "./ui/checklist"
 import {
   CommentView,
   HunkView,
@@ -37,7 +48,8 @@ import {
 import { commentIndex, createRowCache, numberOf, sideOf, type LineRow } from "./review/model"
 import { budgetState, chunkPlan, elapsed, inspectionRate, reviewSize } from "./review/budget"
 import { BudgetLine, BudgetPanel } from "./ui/budget"
-import { ComposerOverlay, FilterOverlay, GoToOverlay, PickerOverlay } from "./ui/overlays"
+import { ComposerOverlay, FilterOverlay, GoToOverlay, PickerOverlay, SearchOverlay } from "./ui/overlays"
+import { findMatches, type SearchMatch } from "./search"
 
 export type AppProps = {
   repo: string
@@ -61,6 +73,10 @@ export function App(props: AppProps) {
   const [pathFilter, setPathFilter] = createSignal(props.state?.pathFilter ?? "")
   const [filtering, setFiltering] = createSignal(false)
   const [filterDraft, setFilterDraft] = createSignal("")
+  const [searching, setSearching] = createSignal(false)
+  const [searchDraft, setSearchDraft] = createSignal("")
+  const [searchQuery, setSearchQuery] = createSignal("")
+  const [searchIndex, setSearchIndex] = createSignal(0)
   const [comments, setComments] = createSignal<Comment[]>(
     reanchor(props.state?.comments ?? [], props.initialFiles),
   )
@@ -95,6 +111,11 @@ export function App(props: AppProps) {
   const [startedAt, setStartedAt] = createSignal(Date.now())
   const [now, setNow] = createSignal(Date.now())
   const [showBudget, setShowBudget] = createSignal(false)
+  const [syntaxOn, setSyntaxOn] = createSignal(true)
+  const language = createMemo(() => languageForPath(currentFile()?.path ?? ""))
+  const [checklist, setChecklist] = createSignal<ChecklistItem[]>([])
+  const [checklistOpen, setChecklistOpen] = createSignal(false)
+  const [checklistSelected, setChecklistSelected] = createSignal(0)
 
   let watcher: ReturnType<typeof watch> | null = null
   let watchTimer: ReturnType<typeof setTimeout> | null = null
@@ -210,6 +231,42 @@ export function App(props: AppProps) {
     return -1
   }
 
+  const searchOutcome = createMemo(() => findMatches(files(), searchQuery()))
+  const searchMatches = createMemo<SearchMatch[]>(() => {
+    const outcome = searchOutcome()
+    return outcome.ok ? outcome.matches : []
+  })
+  const searchTruncated = () => {
+    const outcome = searchOutcome()
+    return outcome.ok ? outcome.truncated : false
+  }
+  const searchError = () => {
+    const outcome = searchOutcome()
+    return outcome.ok ? "" : outcome.message
+  }
+
+  const jumpToMatch = (match: SearchMatch | undefined) => {
+    if (!match) return
+    const file = files().find((item) => item.path === match.path)
+    if (!file) return
+    selectFile(match.path)
+    const list = rowCache.rowsForFile(file, comments())
+    const index = list.findIndex(
+      (row) => row.kind === "line" && sideOf(row.line) === match.side && numberOf(row.line) === match.line,
+    )
+    setCursor(index >= 0 ? index : 0)
+    setTop(Math.max(0, index - 3))
+    setStatus(`${match.path}:${match.line} (${match.side})`)
+  }
+
+  const stepMatch = (direction: 1 | -1) => {
+    const list = searchMatches()
+    if (list.length === 0) return setStatus(searchQuery() ? "no matches" : "press F to search")
+    const next = (searchIndex() + direction + list.length) % list.length
+    setSearchIndex(next)
+    jumpToMatch(list[next])
+  }
+
   const scrollLeft = (delta: number) => {
     const limit = Math.max(0, maxLine() - contentWidth() + 1)
     setLeft((value) => Math.max(0, Math.min(limit, delta === -Infinity ? 0 : value + delta)))
@@ -290,7 +347,9 @@ export function App(props: AppProps) {
     }
     setError("")
     try {
-      await sendPrompt(target.id, buildPrompt(list, { base: props.base, fileCount: files().length }))
+      const prompt = buildPrompt(list, { base: props.base, fileCount: files().length })
+      const checklistText = checklistPrompt(checklist())
+      await sendPrompt(target.id, checklistText ? `${prompt}\nChecklist\n${checklistText}` : prompt)
       const ids = new Set(list.map((comment) => comment.id))
       setComments((all) => all.map((comment) => (ids.has(comment.id) ? { ...comment, status: "sent" } : comment)))
       persist()
@@ -409,6 +468,39 @@ export function App(props: AppProps) {
         return
       }
 
+      if (searching()) {
+        if (name === "escape") {
+          setSearching(false)
+          setSearchDraft("")
+          setStatus("search cancelled")
+          return
+        }
+        if (name === "return") {
+          const outcome = findMatches(files(), searchDraft())
+          setSearching(false)
+          setSearchQuery(searchDraft())
+          setError("")
+          if (!outcome.ok) {
+            setError(outcome.message)
+            return
+          }
+          if (outcome.matches.length === 0) return setStatus("no matches")
+          setSearchIndex(0)
+          jumpToMatch(outcome.matches[0])
+          const skipped = outcome.skippedFiles > 0 ? ` · ${outcome.skippedFiles} large skipped` : ""
+          return setStatus(
+            `${outcome.matches.length} matches${outcome.truncated ? " (truncated)" : ""}${skipped}`,
+          )
+        }
+        if (name === "backspace") return setSearchDraft((value) => value.slice(0, -1))
+        if (key.ctrl && name === "u") return setSearchDraft("")
+        if (name === "space") return setSearchDraft((value) => value + " ")
+        if (key.sequence && key.sequence.length === 1 && !key.ctrl && !key.meta) {
+          setSearchDraft((value) => value + key.sequence)
+        }
+        return
+      }
+
       if (filtering()) {
         if (name === "escape") {
           setFiltering(false)
@@ -479,6 +571,23 @@ export function App(props: AppProps) {
         return
       }
 
+      if (key.ctrl && name === "x") {
+        setChecklistOpen((value) => !value)
+        return
+      }
+      if (checklistOpen()) {
+        if (name === "escape" || name === "q") return setChecklistOpen(false)
+        if (name === "j" || name === "down") {
+          return setChecklistSelected((i) => Math.min(checklist().length - 1, i + 1))
+        }
+        if (name === "k" || name === "up") return setChecklistSelected((i) => Math.max(0, i - 1))
+        if (name === "x") {
+          setChecklist((items) => toggleItem(items, checklistSelected()))
+          return
+        }
+        return
+      }
+
       if (key.ctrl && name === "c") return quit()
 
       // Two-key prefixes, as in vim: gg, dd, zo/zc/za.
@@ -526,11 +635,21 @@ export function App(props: AppProps) {
         setFilterDraft(pathFilter())
         return
       }
+      if (name === "f" && upper) {
+        setSearching(true)
+        setSearchDraft(searchQuery())
+        return
+      }
+      if (name === "n" || name === "N") return stepMatch(upper ? -1 : 1)
       if (name === "q") return quit()
       if (name === "j" || name === "down") return upper ? moveFile(1) : move(1)
       if (name === "k" || name === "up") return upper ? moveFile(-1) : move(-1)
       if (name === "g") return upper ? move(rows().length) : setPending("g")
       if (name === "G") return move(rows().length)
+      if (name === "h" && upper) {
+        setSyntaxOn((value) => !value)
+        return setStatus(syntaxOn() ? "syntax on" : "syntax off")
+      }
       if (name === "h" || name === "left") return scrollLeft(-4)
       if (name === "l" || name === "right") return scrollLeft(4)
       if (name === "0") return scrollLeft(-Infinity)
@@ -609,6 +728,16 @@ export function App(props: AppProps) {
   )
 
   onMount(() => {
+    applyPalette(
+      resolvePalette({
+        mode: props.theme ?? detectBackground(process.env),
+        noColor: props.noColor,
+        colorDepth: detectColorDepth(process.env),
+      }),
+    )
+    const loaded = readChecklistFile(path.join(props.repo, CHECKLIST_PATH))
+    setChecklist(loaded.items)
+    if (loaded.warnings.length > 0) setStatus(loaded.warnings.join(" · "))
     const first = tree().find((row): row is TreeFile => row.kind === "file")
     if (first) setCurrentPath(first.file.path)
     const index = rows().findIndex((row) => row.kind === "line")
@@ -692,6 +821,7 @@ export function App(props: AppProps) {
                 <LineView
                   line={row.line}
                   runs={row.runs}
+                  syntax={syntaxOn() ? highlight(row.line.text, language()) : null}
                   selected={top() + index() === cursor()}
                   left={left()}
                   width={contentWidth()}
@@ -771,6 +901,16 @@ export function App(props: AppProps) {
         />
       </Show>
 
+      <Show when={searching()}>
+        <SearchOverlay
+          draft={searchDraft()}
+          count={searchMatches().length}
+          truncated={searchTruncated()}
+          message={searchError()}
+          treeWidth={treeWidth()}
+        />
+      </Show>
+
       <Show when={composer()}>
         <ComposerOverlay
           path={currentFile()?.path ?? ""}
@@ -792,6 +932,10 @@ export function App(props: AppProps) {
           width={dimensions().width}
           label={sessionLabel}
         />
+      </Show>
+
+      <Show when={checklistOpen()}>
+        <ChecklistPanel items={checklist()} selected={checklistSelected()} width={dimensions().width} />
       </Show>
     </box>
   )

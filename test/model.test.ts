@@ -20,6 +20,8 @@ function comment(over: Partial<Comment>): Comment {
     quote: over.quote ?? "",
     note: over.note ?? "note",
     status: over.status ?? "queued",
+    severity: over.severity,
+    category: over.category,
   }
 }
 
@@ -151,6 +153,22 @@ describe("createRowCache", () => {
     const changed = cache.rowsForFile(file, [comment({ line: 3 })])
     expect(changed).not.toBe(first)
     expect(changed.some((row) => row.kind === "comment")).toBe(true)
+  })
+
+  test("rebuilds when a comment's severity changes", () => {
+    const cache = createRowCache()
+    const before = cache.rowsForFile(file, [comment({ line: 3, severity: "minor" })])
+    const after = cache.rowsForFile(file, [comment({ line: 3, severity: "blocking" })])
+    expect(after).not.toBe(before)
+    const row = after.find((item) => item.kind === "comment")
+    expect(row?.kind === "comment" ? row.comment.severity : null).toBe("blocking")
+  })
+
+  test("rebuilds when a comment's category changes", () => {
+    const cache = createRowCache()
+    const before = cache.rowsForFile(file, [comment({ line: 3, category: "question" })])
+    const after = cache.rowsForFile(file, [comment({ line: 3, category: "security" })])
+    expect(after).not.toBe(before)
   })
 
   test("a comment on another file does not rebuild this file", () => {

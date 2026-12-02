@@ -10,6 +10,16 @@ export { HELP, parseArgs } from "./cli"
 export type { Cli, ParsedArgs } from "./cli"
 
 export async function main(argv: string[]): Promise<number> {
+  try {
+    return await run(argv)
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    process.stderr.write(`gitreview: ${message}\n`)
+    return 1
+  }
+}
+
+async function run(argv: string[]): Promise<number> {
   const parsed = parseArgs(argv)
   if (!parsed.ok) {
     process.stderr.write(`gitreview: ${parsed.error}\n`)
@@ -50,10 +60,10 @@ export async function main(argv: string[]): Promise<number> {
     since: config.since,
   }
 
-  const { files, note } = await loadDiff(options)
+  const { files, note, base: diffBase } = await loadDiff(options)
 
   if (cli.json) {
-    process.stdout.write(formatJson(base, files))
+    process.stdout.write(formatJson(diffBase, files))
     return 0
   }
   if (cli.stat) {
@@ -64,12 +74,12 @@ export async function main(argv: string[]): Promise<number> {
   const state = await loadState(repo)
   const props = {
     repo,
-    base,
+    base: diffBase,
     options,
     initialFiles: files,
-    initialNote: note || `${files.length} files vs ${base}`,
+    initialNote: note || `${files.length} files vs ${diffBase}`,
     state,
-    noColor: !config.color,
+    noColor: !config.color || process.env.NO_COLOR !== undefined,
     theme: config.theme,
   }
 

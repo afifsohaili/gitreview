@@ -193,6 +193,24 @@ App owner: 47.
 |---|---|---|---|
 | 1 | `a01da86` taxonomy, `d557fd7` opencode, `ff2a1dc` perf, `0e05ea8` cli, `321c2b5` git | 73 → 190 | `--since` is `git rev-list -1 --before`; 3 retries = 4 attempts; `CommentBadge` shipped but `CommentView` paints the glyph inline; untracked timing 1.90 s → 0.42 s for 200 files |
 
+| 2 | `8df19e7` budget, `b60e1f6` checklist, `d3c2b49` theme, `df1d297` syntax, `c56233b` search | 190 → 337 | `t` opens budget, `H` toggles syntax (not `t`), `F` searches content, `n`/`N` step matches; checklist ticks are in-memory; search highlights by jumping, not painting |
+
+### Wave-one findings and fixes
+
+The adversarial verifier found five real defects the green tests missed:
+
+| Finding | Fix |
+|---|---|
+| `sendPrompt` retried a transport failure, posting twice | no retry when delivery is unknown; the error says so |
+| severity/category edits never repainted (stale row cache key) | `commentKey` includes both fields, with red-first tests |
+| `--since` silently did nothing when the base was `origin/HEAD` | since always resolves its own base from `HEAD` |
+| `--staged` appended untracked working-tree files | staged mode skips untracked |
+| `--theme`, `--no-color` were ignored; `main()` leaked stack traces; `--json` printed the wrong base | palette applied on mount; `main()` prints one `gitreview:` line; `--json` uses the resolved base |
+
+Still open: opencode discovery is cached for the process lifetime and SSE does not
+reconnect (workstream 31/36 territory); `--exclude` on the CLI replaces config
+excludes by design; two weak tests were strengthened.
+
 ## Definition of 100x
 
 Not a claim about speed. A claim about surface area and effectiveness:

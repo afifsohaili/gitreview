@@ -14,7 +14,7 @@ export type DiffOptions = {
   since?: string
 }
 
-export type GitResult = { files: DiffFile[]; note: string }
+export type GitResult = { files: DiffFile[]; note: string; base: string }
 
 const UNTRACKED_LIMIT = 300
 const UNTRACKED_CONCURRENCY = 8
@@ -104,32 +104,36 @@ async function mergeBaseOf(cwd: string, base: string): Promise<string> {
   }
 }
 
-type UntrackedLoad = { files: DiffFile[]; skipped: boolean }
+type UntrackedLoad = { files: DiffFile[]; skipped: boolean; failed?: boolean }
 
 /**
  * One `git diff --no-index` per untracked file, eight at a time. A 300-file
  * branch is 300 spawns; serialising them is what made startup slow.
  */
-async function loadUntracked(opts: DiffOptions): Promise<{ files: DiffFile[]; skipped: number }> {
+async function loadUntracked(opts: DiffOptions): Promise<{ files: DiffFile[]; skipped: number; failed: number }> {
   const candidates = (await untrackedFiles(opts.cwd, opts.pathspecs)).slice(0, UNTRACKED_LIMIT)
   const loaded = await mapPool<string, UntrackedLoad>(candidates, UNTRACKED_CONCURRENCY, async (relative) => {
     const size = await fs.stat(path.join(opts.cwd, relative)).then((info) => info.size).catch(() => 0)
     if (size > MAX_UNTRACKED_BYTES) return { files: [], skipped: true }
 
-    const patch = await run(
-      ["diff", "--no-index", "-M", "--src-prefix=a/", "--dst-prefix=b/", `--unified=${opts.context}`, "--", "/dev/null", relative],
-      opts.cwd,
-      [0, 1],
-    ).catch(() => "")
-
-    const parsed = parsePatch(patch)
-    if (parsed.length > 0 && parsed.every((file) => file.binary)) return { files: [], skipped: true }
-    return { files: parsed, skipped: false }
+    try {
+      const patch = await run(
+        ["diff", "--no-index", "-M", "--src-prefix=a/", "--dst-prefix=b/", `--unified=${opts.context}`, "--", "/dev/null", relative],
+        opts.cwd,
+        [0, 1],
+      )
+      const parsed = parsePatch(patch)
+      if (parsed.length > 0 && parsed.every((file) => file.binary)) return { files: [], skipped: true }
+      return { files: parsed, skipped: false }
+    } catch {
+      return { files: [], skipped: false, failed: true }
+    }
   })
 
   return {
     files: loaded.flatMap((entry) => entry.files),
     skipped: loaded.filter((entry) => entry.skipped).length,
+    failed: loaded.filter((entry) => entry.failed).length,
   }
 }
 
@@ -148,7 +152,7 @@ export async function loadDiff(opts: DiffOptions): Promise<GitResult> {
     const merged = await mergeBaseOf(opts.cwd, opts.base)
     if (merged) base = merged
   }
-  if (head && opts.since && base === "HEAD") {
+  if (head && opts.since) {
     const before = await baseBefore(opts.cwd, opts.since)
     if (before) base = before
   }
@@ -160,7 +164,7 @@ export async function loadDiff(opts: DiffOptions): Promise<GitResult> {
   const patch = head ? await run(args, opts.cwd, [0, 1]) : ""
   const files = parsePatch(patch)
 
-  if (!opts.untracked) return { files, note: "" }
+  if (!opts.untracked || opts.staged) return { files, note: "", base }
 
   const untracked = await loadUntracked(opts)
   const seen = new Set(files.map((file) => file.path))
@@ -168,9 +172,10 @@ export async function loadDiff(opts: DiffOptions): Promise<GitResult> {
   const note = [
     added.length > 0 ? `${added.length} untracked` : "",
     untracked.skipped > 0 ? `${untracked.skipped} large skipped` : "",
+    untracked.failed > 0 ? `${untracked.failed} failed to load` : "",
   ]
     .filter((part) => part.length > 0)
     .join(", ")
 
-  return { files: [...files, ...added], note }
+  return { files: [...files, ...added], note, base }
 }

@@ -215,11 +215,17 @@ describe("sendPrompt", () => {
     expect((error as Error).message).toContain("bad password")
   })
 
-  it("retries a network failure before giving up", async () => {
+  it("does not retry a network failure: delivery is unknown", async () => {
     serve(() => Promise.reject(new Error("ECONNREFUSED")))
     await expect(sendPrompt("ses_abc", "hello")).rejects.toThrow(/ECONNREFUSED/)
-    expect(calls).toHaveLength(4)
-    expect(sleeps).toEqual([10, 50, 200])
+    expect(calls).toHaveLength(1)
+    expect(sleeps).toEqual([])
+  })
+
+  it("say delivery is unknown when the request may have been delivered", async () => {
+    serve(() => Promise.reject(new Error("socket hang up")))
+    const error = await sendPrompt("ses_abc", "hello").catch((caught: unknown) => caught)
+    expect(String((error as Error).message)).toMatch(/delivery unknown/i)
   })
 })
 

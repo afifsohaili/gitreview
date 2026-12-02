@@ -48,6 +48,41 @@ export function GoToOverlay(props: {
   )
 }
 
+export function SearchOverlay(props: {
+  draft: string
+  count: number
+  truncated: boolean
+  message: string
+  treeWidth: number
+}) {
+  return (
+    <box
+      position="absolute"
+      bottom={3}
+      left={props.treeWidth}
+      right={1}
+      height={3}
+      border
+      borderStyle="single"
+      borderColor={props.message ? C.error : C.accent}
+      backgroundColor={C.panel}
+      title=" search the diff "
+      flexDirection="column"
+    >
+      <text wrapMode="none">
+        <Span fg={C.accent}>{"F"}</Span>
+        <Span fg={C.text}>{props.draft}</Span>
+        <Span fg={C.accent}>▌</Span>
+        <Span fg={props.message ? C.error : C.dim}>
+          {props.message
+            ? `  ${props.message}`
+            : `  ${props.count} match${props.count === 1 ? "" : "es"}${props.truncated ? " (truncated)" : ""}`}
+        </Span>
+      </text>
+    </box>
+  )
+}
+
 export function FilterOverlay(props: {
   draft: string
   invalid: boolean

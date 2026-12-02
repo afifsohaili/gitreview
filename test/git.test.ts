@@ -47,6 +47,40 @@ afterEach(async () => {
 })
 
 describe("loadDiff", () => {
+  it("applies since even when the base is a remote ref", async () => {
+    const dir = await repo()
+    await writeFile(path.join(dir, "a.ts"), "v1\n")
+    await commit(dir, "first", "2020-01-01T00:00:00Z")
+    await writeFile(path.join(dir, "b.ts"), "v1\n")
+    await commit(dir, "second", "2022-01-01T00:00:00Z")
+    await git(dir, ["update-ref", "refs/remotes/origin/main", "HEAD~1"])
+    await git(dir, ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"])
+    await writeFile(path.join(dir, "b.ts"), "v2\n")
+    await commit(dir, "third", "2024-01-01T00:00:00Z")
+
+    const without = await loadDiff(options(dir, { base: "origin/HEAD" }))
+    const b = without.files.find((file) => file.path === "b.ts")
+    expect(b?.status).toBe("added")
+
+    const withSince = await loadDiff(options(dir, { base: "origin/HEAD", since: "2023-01-01" }))
+    const changed = withSince.files.find((file) => file.path === "b.ts")
+    expect(
+      changed?.hunks.some((hunk) => hunk.lines.some((line) => line.kind === "del")),
+    ).toBe(true)
+  })
+
+  it("does not add untracked files in staged mode", async () => {
+    const dir = await repo()
+    await writeFile(path.join(dir, "a.ts"), "one\n")
+    await commit(dir, "base")
+    await writeFile(path.join(dir, "a.ts"), "staged\n")
+    await git(dir, ["add", "a.ts"])
+    await writeFile(path.join(dir, "loose.ts"), "unstaged\n")
+
+    const { files } = await loadDiff(options(dir, { staged: true, untracked: true }))
+    expect(files.map((file) => file.path)).toEqual(["a.ts"])
+  })
+
   it("collects modified, deleted and untracked files, counting additions per file", async () => {
     const dir = await repo()
     await mkdir(path.join(dir, "src"))
