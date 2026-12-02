@@ -27,15 +27,7 @@
         },
         "runs": [
           {
-            "text": "import { ",
-            "changed": false
-          },
-          {
-            "text": "changeRuns",
-            "changed": true
-          },
-          {
-            "text": " } from \"./highlight\"",
+            "text": "import { changeRuns } from \"./highlight\"",
             "changed": false
           }
         ],
@@ -73,11 +65,11 @@
         },
         "runs": [
           {
-            "text": "import { ",
+            "text": "import { changeRuns",
             "changed": false
           },
           {
-            "text": "changeRuns, charRuns",
+            "text": ", charRuns",
             "changed": true
           },
           {
@@ -149,8 +141,28 @@
             "changed": false
           },
           {
-            "text": "return file.hunks",
+            "text": "re",
             "changed": true
+          },
+          {
+            "text": "t",
+            "changed": false
+          },
+          {
+            "text": "u",
+            "changed": true
+          },
+          {
+            "text": "r",
+            "changed": false
+          },
+          {
+            "text": "n",
+            "changed": true
+          },
+          {
+            "text": " file.hunks",
+            "changed": false
           }
         ],
         "comments": []
@@ -169,7 +181,39 @@
             "changed": false
           },
           {
-            "text": "const rows = file.hunks.flatMap((hunk) => hunk.lines)",
+            "text": "cons",
+            "changed": true
+          },
+          {
+            "text": "t",
+            "changed": false
+          },
+          {
+            "text": " ",
+            "changed": true
+          },
+          {
+            "text": "r",
+            "changed": false
+          },
+          {
+            "text": "ows",
+            "changed": true
+          },
+          {
+            "text": " ",
+            "changed": false
+          },
+          {
+            "text": "= ",
+            "changed": true
+          },
+          {
+            "text": "file.hunks",
+            "changed": false
+          },
+          {
+            "text": ".flatMap((hunk) => hunk.lines)",
             "changed": true
           }
         ],

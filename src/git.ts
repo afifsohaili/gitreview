@@ -1,7 +1,16 @@
 import fs from "node:fs/promises"
 import path from "node:path"
-import { parsePatch } from "./patch"
-import type { DiffFile } from "./types"
+import { binaryNote, describeBinary } from "./binary"
+import { parsePatch, parsePatchDetailed } from "./patch"
+import {
+  describeSubmodule,
+  isSubmodulePath,
+  parseSubmodulePatch,
+  type SubmoduleChange,
+  type SubmoduleInfo,
+  type SubmoduleStatus,
+} from "./submodule"
+import type { DiffFile, FileStatus } from "./types"
 
 export type DiffOptions = {
   cwd: string
@@ -12,9 +21,44 @@ export type DiffOptions = {
   staged?: boolean
   mergeBase?: boolean
   since?: string
+  readBinary?: BinaryReader
+}
+
+export type BinarySource = {
+  cwd: string
+  base: string
+  path: string
+  oldPath: string
+  status: FileStatus
+}
+
+export type BinarySides = { before?: Uint8Array; after?: Uint8Array }
+
+/** Reads both sides of a binary file. Inject it so tests never spawn `git show`. */
+export type BinaryReader = (input: BinarySource) => Promise<BinarySides>
+
+export type LoadNoteParts = {
+  untracked?: number
+  largeSkipped?: number
+  failed?: number
+  warnings?: number
+  binary?: number
+  metadataFailed?: number
 }
 
 export type GitResult = { files: DiffFile[]; note: string; base: string }
+
+/** The status line parts, in the order the reviewer reads them. */
+export function composeNote(parts: LoadNoteParts): string {
+  const list: string[] = []
+  if (parts.untracked) list.push(`${parts.untracked} untracked`)
+  if (parts.largeSkipped) list.push(`${parts.largeSkipped} large skipped`)
+  if (parts.failed) list.push(`${parts.failed} failed to load`)
+  if (parts.warnings) list.push(`${parts.warnings} warning${parts.warnings === 1 ? "" : "s"}`)
+  if (parts.binary) list.push(`${parts.binary} binary`)
+  if (parts.metadataFailed) list.push(`${parts.metadataFailed} binary metadata failed`)
+  return list.join(", ")
+}
 
 const UNTRACKED_LIMIT = 300
 const UNTRACKED_CONCURRENCY = 8
@@ -147,7 +191,6 @@ async function loadUntracked(opts: DiffOptions): Promise<{ files: DiffFile[]; sk
         [0, 1],
       )
       const parsed = parsePatch(patch)
-      if (parsed.length > 0 && parsed.every((file) => file.binary)) return { files: [], skipped: true }
       return { files: parsed, skipped: false }
     } catch {
       return { files: [], skipped: false, failed: true }
@@ -161,11 +204,100 @@ async function loadUntracked(opts: DiffOptions): Promise<{ files: DiffFile[]; sk
   }
 }
 
+const SUBPROJECT = /^Subproject commit ([0-9a-f]{7,40})$/
+
+function subprojectSha(file: DiffFile, kind: "add" | "del"): string | null {
+  for (const hunk of file.hunks) {
+    for (const line of hunk.lines) {
+      if (line.kind !== kind) continue
+      const match = SUBPROJECT.exec(line.text)
+      if (match) return match[1]
+    }
+  }
+  return null
+}
+
+function withNote(file: DiffFile, note: string): DiffFile {
+  const existing = file.meta?.note
+  return {
+    ...file,
+    meta: { ...file.meta, note: existing && existing.length > 0 ? `${existing} \u00b7 ${note}` : note },
+  }
+}
+
+/**
+ * Attach a submodule pointer change when the file is a gitlink or the patch
+ * carried a `Subproject commit` block. The commit range is left for the caller:
+ * reading it needs a spawn inside the submodule, so it is opt-in.
+ */
+function withSubmodule(file: DiffFile, changes: Map<string, SubmoduleChange>): DiffFile {
+  const change = changes.get(file.path)
+  if (!change && !isSubmodulePath(file)) return file
+
+  const oldSha = change?.oldSha ?? subprojectSha(file, "del")
+  const newSha = change?.newSha ?? subprojectSha(file, "add")
+  const status: SubmoduleStatus =
+    change?.status ?? (oldSha === null ? "added" : newSha === null ? "removed" : "changed")
+  const info: SubmoduleInfo = { path: file.path, oldSha, newSha, status }
+  return withNote(
+    { ...file, meta: { ...file.meta, submodule: info } },
+    describeSubmodule({ path: file.path, oldSha, newSha }),
+  )
+}
+
+async function showBytes(cwd: string, ref: string): Promise<Uint8Array | undefined> {
+  const proc = Bun.spawn(["git", "show", ref], { cwd, stdout: "pipe", stderr: "pipe" })
+  const [out] = await Promise.all([new Response(proc.stdout).arrayBuffer(), new Response(proc.stderr).text()])
+  const code = await proc.exited
+  if (code !== 0) return undefined
+  return new Uint8Array(out)
+}
+
+async function workingBytes(cwd: string, filePath: string): Promise<Uint8Array | undefined> {
+  try {
+    return new Uint8Array(await fs.readFile(path.join(cwd, filePath)))
+  } catch {
+    return undefined
+  }
+}
+
+const readBinaryFromGit: BinaryReader = async ({ cwd, base, path: filePath, oldPath, status }) => {
+  const before = status === "added" ? undefined : await showBytes(cwd, `${base}:${oldPath}`)
+  const after = status === "deleted" ? undefined : await workingBytes(cwd, filePath)
+  return { before, after }
+}
+
+/** Describe every binary file, keeping the diff when a read fails. */
+async function describeBinaries(
+  files: DiffFile[],
+  cwd: string,
+  base: string,
+  read: BinaryReader,
+): Promise<{ files: DiffFile[]; failed: number }> {
+  let failed = 0
+  const described = await mapPool(files, 4, async (file) => {
+    if (!file.binary) return file
+    try {
+      const sides = await read({ cwd, base, path: file.path, oldPath: file.oldPath, status: file.status })
+      const description = describeBinary({ path: file.path, before: sides.before, after: sides.after })
+      return withNote({ ...file, meta: { ...file.meta, binary: description } }, binaryNote(description))
+    } catch {
+      failed++
+      return withNote(file, "binary metadata unavailable")
+    }
+  })
+  return { files: described, failed }
+}
+
 /**
  * One `git diff` for the whole review. 191 files and 1.1 MB parses in
  * milliseconds, so per-file lazy loading buys nothing and costs a round trip per
  * keystroke. `--untracked` folds new files in, because the agent's new files are
  * usually the thing being reviewed.
+ *
+ * Binary and submodule metadata is best effort: a failed read adds a note and
+ * leaves the file in the list. Diagnostics warnings and the binary count reach
+ * the caller through `note` so the UI can say the parse was partial.
  */
 export async function loadDiff(opts: DiffOptions): Promise<GitResult> {
   const paths = opts.pathspecs.length > 0 ? ["--", ...opts.pathspecs] : []
@@ -186,20 +318,35 @@ export async function loadDiff(opts: DiffOptions): Promise<GitResult> {
   args.push(base, ...paths)
 
   const patch = head ? await run(args, opts.cwd, [0, 1]) : ""
-  const files = parsePatch(patch)
+  const detailed = parsePatchDetailed(patch)
+  let files = detailed.files
+  let untrackedCount = 0
+  let skipped = 0
+  let failedToLoad = 0
 
-  if (!opts.untracked || opts.staged) return { files, note: "", base }
+  if (opts.untracked && !opts.staged) {
+    const untracked = await loadUntracked(opts)
+    const seen = new Set(files.map((file) => file.path))
+    const added = untracked.files.filter((file) => !seen.has(file.path))
+    untrackedCount = added.length
+    skipped = untracked.skipped
+    failedToLoad = untracked.failed
+    files = [...files, ...added]
+  }
 
-  const untracked = await loadUntracked(opts)
-  const seen = new Set(files.map((file) => file.path))
-  const added = untracked.files.filter((file) => !seen.has(file.path))
-  const note = [
-    added.length > 0 ? `${added.length} untracked` : "",
-    untracked.skipped > 0 ? `${untracked.skipped} large skipped` : "",
-    untracked.failed > 0 ? `${untracked.failed} failed to load` : "",
-  ]
-    .filter((part) => part.length > 0)
-    .join(", ")
+  const changes = new Map(parseSubmodulePatch(patch).map((change) => [change.path, change]))
+  files = files.map((file) => withSubmodule(file, changes))
 
-  return { files: [...files, ...added], note, base }
+  const described = await describeBinaries(files, opts.cwd, base, opts.readBinary ?? readBinaryFromGit)
+  const binaryCount = described.files.filter((file) => file.binary).length
+  const note = composeNote({
+    untracked: untrackedCount,
+    largeSkipped: skipped,
+    failed: failedToLoad,
+    warnings: detailed.diagnostics.warnings.length,
+    binary: binaryCount,
+    metadataFailed: described.failed,
+  })
+
+  return { files: described.files, note, base }
 }

@@ -13,6 +13,14 @@ export type SubmoduleCommit = { sha: string; subject: string }
 
 export type SubmoduleRange = { commits: SubmoduleCommit[]; count: number }
 
+export type SubmoduleInfo = {
+  path: string
+  oldSha: string | null
+  newSha: string | null
+  status: SubmoduleStatus
+  range?: SubmoduleRange
+}
+
 export type RunGit = (args: string[], cwd: string) => Promise<string>
 
 export type SubmoduleRangeRead =
@@ -171,10 +179,12 @@ export function describeSubmodule(input: {
   path: string
   oldSha: string | null
   newSha: string | null
-  range: SubmoduleRange
+  range?: SubmoduleRange
 }): string {
+  const pair = `${input.path} ${shortSha(input.oldSha)} \u2192 ${shortSha(input.newSha)}`
+  if (!input.range) return pair
   const noun = input.range.count === 1 ? "commit" : "commits"
-  return `${input.path} ${shortSha(input.oldSha)} \u2192 ${shortSha(input.newSha)} (${input.range.count} ${noun})`
+  return `${pair} (${input.range.count} ${noun})`
 }
 
 /**

@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it } from "bun:test"
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
-import { loadDiff, mapPool, repoRoot, type DiffOptions } from "../src/git"
+import { loadDiff, composeNote, mapPool, repoRoot, type BinarySource, type DiffOptions } from "../src/git"
+import { binaryNote, describeBinary } from "../src/binary"
 
 const dirs: string[] = []
 
@@ -267,14 +268,107 @@ describe("loadDiff", () => {
     expect(note).toBe("1 untracked, 1 large skipped")
   })
 
-  it("skips untracked binary files and notes them", async () => {
+  it("keeps untracked binary files and notes them as binary", async () => {
     const dir = await repo()
     await writeFile(path.join(dir, "small.txt"), "small\n")
     await writeFile(path.join(dir, "blob.bin"), Buffer.from([0, 1, 2, 3, 0, 255, 7]))
 
     const { files, note } = await loadDiff(options(dir, { untracked: true }))
-    expect(files.map((file) => file.path)).toEqual(["small.txt"])
-    expect(note).toBe("1 untracked, 1 large skipped")
+    const blob = files.find((file) => file.path === "blob.bin")
+
+    expect(files.map((file) => file.path).sort()).toEqual(["blob.bin", "small.txt"])
+    expect(blob?.binary).toBe(true)
+    expect(blob?.meta?.binary?.kind).toBe("data")
+    expect(blob?.meta?.note).toBe("binary +7 bytes")
+    expect(note).toBe("2 untracked, 1 binary")
+  })
+
+  it("describes a tracked binary through the injected reader", async () => {
+    const dir = await repo()
+    await mkdir(path.join(dir, "art"))
+    await writeFile(path.join(dir, "art/hero.png"), Buffer.from([0, 1, 2, 0]))
+    await commit(dir, "base")
+    await writeFile(path.join(dir, "art/hero.png"), Buffer.from([0, 1, 2, 0, 4, 5]))
+
+    const calls: BinarySource[] = []
+    const before = new Uint8Array([0, 1, 2, 3])
+    const after = new Uint8Array([0, 1, 2, 3, 4, 5])
+    const { files, note } = await loadDiff(
+      options(dir, {
+        readBinary: async (input) => {
+          calls.push(input)
+          return { before, after }
+        },
+      }),
+    )
+
+    const hero = files.find((file) => file.path === "art/hero.png")
+    const description = describeBinary({ path: "art/hero.png", before, after })
+
+    expect(calls).toHaveLength(1)
+    expect(calls[0]).toMatchObject({
+      cwd: dir,
+      base: "HEAD",
+      path: "art/hero.png",
+      oldPath: "art/hero.png",
+      status: "binary",
+    })
+    expect(hero?.meta?.binary).toEqual(description)
+    expect(hero?.meta?.note).toBe(binaryNote(description))
+    expect(note).toBe("1 binary")
+  })
+
+  it("keeps the diff when binary metadata fails and notes the failure", async () => {
+    const dir = await repo()
+    await writeFile(path.join(dir, "blob.bin"), Buffer.from([0, 1, 2, 0]))
+    await commit(dir, "base")
+    await writeFile(path.join(dir, "blob.bin"), Buffer.from([0, 1, 2, 3, 0]))
+
+    const { files, note } = await loadDiff(
+      options(dir, {
+        readBinary: async () => {
+          throw new Error("blob read exploded")
+        },
+      }),
+    )
+
+    const blob = files.find((file) => file.path === "blob.bin")
+    expect(blob?.binary).toBe(true)
+    expect(blob?.meta?.binary).toBeUndefined()
+    expect(blob?.meta?.note).toBe("binary metadata unavailable")
+    expect(note).toBe("1 binary, 1 binary metadata failed")
+  })
+
+  it("describes a submodule pointer change without shelling out", async () => {
+    const sub = await repo()
+    await writeFile(path.join(sub, "f.txt"), "one\n")
+    await commit(sub, "one")
+    const oldSha = (await git(sub, ["rev-parse", "HEAD"])).trim()
+    await writeFile(path.join(sub, "f.txt"), "two\n")
+    await commit(sub, "two")
+    const newSha = (await git(sub, ["rev-parse", "HEAD"])).trim()
+
+    const dir = await repo()
+    await writeFile(path.join(dir, "base.txt"), "base\n")
+    await commit(dir, "base")
+    await git(dir, ["update-index", "--add", "--cacheinfo", `160000,${oldSha},vendor/lib`])
+    await git(dir, ["commit", "-qm", "add submodule"])
+    await mkdir(path.join(dir, "vendor/lib"), { recursive: true })
+    await git(dir, ["update-index", "--cacheinfo", `160000,${newSha},vendor/lib`])
+
+    const { files, note } = await loadDiff(options(dir))
+    const file = files.find((entry) => entry.path === "vendor/lib")
+
+    expect(file?.meta?.submodule).toEqual({
+      path: "vendor/lib",
+      oldSha,
+      newSha,
+      status: "changed",
+    })
+    expect(file?.meta?.note).toBe(
+      `vendor/lib ${oldSha.slice(0, 7)} \u2192 ${newSha.slice(0, 7)}`,
+    )
+    expect(note).toBe("")
   })
 
   it("names the git args, exit code and first stderr line when git fails", async () => {
@@ -292,6 +386,20 @@ describe("loadDiff", () => {
     await mkdir(path.join(dir, "deep/nested"), { recursive: true })
     const root = await repoRoot(path.join(dir, "deep/nested"))
     expect(await realpath(root)).toBe(await realpath(dir))
+  })
+})
+
+describe("composeNote", () => {
+  it("appends the diagnostics and binary counts after the untracked parts", () => {
+    expect(composeNote({ warnings: 2, binary: 1 })).toBe("2 warnings, 1 binary")
+    expect(composeNote({ untracked: 1, largeSkipped: 1, warnings: 1, binary: 3 })).toBe(
+      "1 untracked, 1 large skipped, 1 warning, 3 binary",
+    )
+    expect(composeNote({ metadataFailed: 1, binary: 1 })).toBe("1 binary, 1 binary metadata failed")
+  })
+
+  it("returns an empty note when nothing happened", () => {
+    expect(composeNote({})).toBe("")
   })
 })
 

@@ -1,6 +1,6 @@
 import type { DiffFile, DiffLine, Side } from "../types"
 import type { Comment } from "../comments"
-import { changeRuns, type Run } from "../highlight"
+import { CHAR_DIFF_CAP, changeRuns, charRuns, movedLines, type Run } from "../highlight"
 
 export type Row =
   | { kind: "hunk"; header: string }
@@ -15,6 +15,16 @@ export const numberOf = (line: DiffLine): number =>
   line.kind === "del" ? (line.oldNo ?? 0) : (line.newNo ?? 0)
 
 type RunsFor = (before: string, after: string) => [Run[], Run[]]
+
+/**
+ * Char runs only make sense on short lines: past `CHAR_DIFF_CAP` the LCS table
+ * would dominate a keystroke. Both sides must fit, otherwise the word diff of
+ * `src/highlight.ts` stays the fallback.
+ */
+function pairRuns(before: string, after: string): [Run[], Run[]] {
+  if (before.length <= CHAR_DIFF_CAP && after.length <= CHAR_DIFF_CAP) return charRuns(before, after)
+  return changeRuns(before, after)
+}
 
 function buildRows(file: DiffFile, comments: Comment[], runsFor: RunsFor): Row[] {
   const byLine = new Map<string, Comment[]>()
@@ -43,10 +53,31 @@ function buildRows(file: DiffFile, comments: Comment[], runsFor: RunsFor): Row[]
   return out
 }
 
-/** Rows for one file: hunk headers, diff lines with word runs, and attached comments. */
+/** Rows for one file: hunk headers, diff lines with char or word runs, and attached comments. */
 export function rowsForFile(file: DiffFile | undefined, comments: Comment[]): Row[] {
   if (!file) return []
-  return buildRows(file, comments, changeRuns)
+  return buildRows(file, comments, pairRuns)
+}
+
+export type MovedLineKeys = {
+  added: Map<number, number>
+  deleted: Map<number, number>
+}
+
+/**
+ * New-line to old-line pairs for lines moved inside one file. The app marks an
+ * added row when `added` has its line number, and the matching deleted row from
+ * `deleted`. Cross-file moves are deliberately out of scope here.
+ */
+export function movedLineKeys(file: DiffFile | undefined): MovedLineKeys {
+  const added = new Map<number, number>()
+  const deleted = new Map<number, number>()
+  if (!file) return { added, deleted }
+  for (const move of movedLines([file])) {
+    added.set(move.line, move.otherLine)
+    deleted.set(move.otherLine, move.line)
+  }
+  return { added, deleted }
 }
 
 export function maxLineWidth(file: DiffFile | undefined): number {
@@ -64,6 +95,7 @@ export type RowCacheStats = { rows: number; pairs: number }
 
 export type RowCache = {
   rowsForFile: (file: DiffFile | undefined, comments: Comment[]) => Row[]
+  movedLineKeys: (file: DiffFile | undefined) => MovedLineKeys
   maxLineWidth: (file: DiffFile | undefined) => number
   stats: () => RowCacheStats
   clear: () => void
@@ -114,6 +146,7 @@ export function createRowCache(): RowCache {
   let pairs = new Map<string, [Run[], Run[]]>()
   let widths = new WeakMap<DiffFile, number>()
   let revisions = new WeakMap<DiffFile, string>()
+  let moves = new WeakMap<DiffFile, MovedLineKeys>()
   let signatures = new WeakMap<Comment[], Map<string, string>>()
 
   const revisionFor = (file: DiffFile): string => {
@@ -140,7 +173,7 @@ export function createRowCache(): RowCache {
     return byPath.get(path) ?? ""
   }
 
-  const wordRuns: RunsFor = (before, after) => {
+  const cachedRuns: RunsFor = (before, after) => {
     const key = `${before.length}:${after.length}:${before}${after}`
     const hit = pairs.get(key)
     if (hit) {
@@ -148,7 +181,7 @@ export function createRowCache(): RowCache {
       pairs.set(key, hit)
       return hit
     }
-    const value = changeRuns(before, after)
+    const value = pairRuns(before, after)
     pairs.set(key, value)
     if (pairs.size > PAIR_LIMIT) {
       const oldest = pairs.keys().next().value
@@ -167,13 +200,22 @@ export function createRowCache(): RowCache {
         rows.set(key, hit)
         return hit
       }
-      const built = buildRows(file, comments, wordRuns)
+      const built = buildRows(file, comments, cachedRuns)
       rows.set(key, built)
       if (rows.size > ROW_LIMIT) {
         const oldest = rows.keys().next().value
         if (oldest !== undefined) rows.delete(oldest)
       }
       return built
+    },
+
+    movedLineKeys(file) {
+      if (!file) return { added: new Map(), deleted: new Map() }
+      const hit = moves.get(file)
+      if (hit) return hit
+      const keys = movedLineKeys(file)
+      moves.set(file, keys)
+      return keys
     },
 
     maxLineWidth(file) {
@@ -194,6 +236,7 @@ export function createRowCache(): RowCache {
       pairs = new Map()
       widths = new WeakMap()
       revisions = new WeakMap()
+      moves = new WeakMap()
       signatures = new WeakMap()
     },
   }
