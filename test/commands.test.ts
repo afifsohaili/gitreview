@@ -138,6 +138,13 @@ describe("completeCommand", () => {
     expect(completions[0].completed).toBe("filter ")
   })
 
+  test("completes whitespace as a text-argument command", () => {
+    const completions = completeCommand("whites")
+    expect(ids(completions)).toEqual(["whitespace"])
+    expect(completions[0].args).toBe("text")
+    expect(completions[0].completed).toBe("whitespace ")
+  })
+
   test("does not pad a command that takes no arguments", () => {
     expect(completeCommand("budget")[0].completed).toBe("budget")
   })
@@ -275,6 +282,7 @@ describe("registry parity", () => {
     expect(kind("search")).toBe("text")
     expect(kind("theme")).toBe("text")
     expect(kind("export")).toBe("text")
+    expect(kind("whitespace")).toBe("text")
     expect(kind("mark")).toBe("text")
     expect(kind("jump")).toBe("text")
     expect(kind("open")).toBe("path")

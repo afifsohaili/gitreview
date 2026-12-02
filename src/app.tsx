@@ -91,7 +91,7 @@ import { formatBytes, formatRatio, memoryReport } from "./review/memory"
 import { blameCacheKey, blameGutter, blameRange, readBlameCache, writeBlameCache } from "./blame"
 import { openTicket, parseTicketConfig, ticketLine, ticketsFromContext, ticketUrls } from "./tickets"
 import { parseImports, resolveSpecifier } from "./resolve"
-import { ignoreWhitespaceFilter } from "./whitespace"
+import { ignoreWhitespaceFilter, parseWhitespaceMode, type WhitespaceMode } from "./whitespace"
 import { safePrompt, safeQuote } from "./safety"
 import { formatAge, historySummary, readFileHistory, type FileCommit } from "./history"
 import {
@@ -291,6 +291,7 @@ export function App(props: AppProps) {
   const [blameOn, setBlameOn] = createSignal(false)
   const [blameCells, setBlameCells] = createSignal<Map<number, string>>(new Map())
   const [ignoreWhitespace, setIgnoreWhitespace] = createSignal(false)
+  const [whitespaceMode, setWhitespaceMode] = createSignal<WhitespaceMode>("off")
   const [historyOpen, setHistoryOpen] = createSignal(false)
   const [historyLoading, setHistoryLoading] = createSignal(false)
   const [historyCommits, setHistoryCommits] = createSignal<FileCommit[]>([])
@@ -809,6 +810,8 @@ export function App(props: AppProps) {
         return setSearchDraft(searchQuery())
       case "syntax":
         return setSyntaxOn((value) => !value)
+      case "whitespace":
+        return setStatus(`whitespace ${whitespaceMode()}`)
       case "split":
         setSplit((value) => !value)
         return setStatus(split() ? "side by side" : "unified")
@@ -984,6 +987,12 @@ export function App(props: AppProps) {
         if (!kind) return setError(`export: expected md or json, got ${JSON.stringify(value)}; try :export json`)
         void exportReview(kind)
         return
+      }
+      case "whitespace": {
+        const parsed = parseWhitespaceMode(value)
+        if (!parsed.ok) return setError(parsed.error)
+        setWhitespaceMode(parsed.mode)
+        return setStatus(`whitespace ${parsed.mode}`)
       }
       case "mark": {
         const key = value.trim()
@@ -2530,6 +2539,7 @@ export function App(props: AppProps) {
                       selected={bodyTop() + index() === cursor()}
                       left={left()}
                       width={contentWidth()}
+                      whitespace={whitespaceMode()}
                     />
                   )
                 }

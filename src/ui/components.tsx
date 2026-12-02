@@ -4,6 +4,7 @@ import type { Comment } from "../comments"
 import type { Run } from "../highlight"
 import type { Token, TokenKind } from "../syntax"
 import { sliceText } from "../text"
+import { lineWhitespaceText, type WhitespaceMode } from "../whitespace"
 import { composeLine } from "./line-runs"
 import { STATUS_MARK } from "../patch"
 import type { TreeRow } from "../tree"
@@ -111,12 +112,14 @@ export function LineView(props: {
   selected: boolean
   left: number
   width: number
+  whitespace?: WhitespaceMode
 }) {
   const line = props.line
   const background = line.kind === "add" ? C.addBg : line.kind === "del" ? C.delBg : undefined
   const changed = line.kind === "add" ? C.addChangedBg : C.delChangedBg
+  const marks = () => props.whitespace !== undefined && props.whitespace !== "off"
   const segments = () =>
-    props.syntax || props.runs
+    !marks() && (props.syntax || props.runs)
       ? composeLine(line.text, props.syntax ?? null, props.runs, props.left, props.width)
       : null
   return (
@@ -130,7 +133,17 @@ export function LineView(props: {
       <Span fg={line.kind === "add" ? C.add : line.kind === "del" ? C.del : C.muted}>
         {line.kind === "add" ? G.added : line.kind === "del" ? G.removed : " "}
       </Span>
-      {segments() ? (
+      {marks() ? (
+        <Span fg={C.text}>
+          {lineWhitespaceText(
+            line.text,
+            props.left,
+            props.width,
+            props.whitespace!,
+            G.treeOpen === "v",
+          )}
+        </Span>
+      ) : segments() ? (
         <For each={segments()}>
           {(segment) => (
             <Span fg={syntaxColor(segment.kind)} bg={segment.changed ? changed : undefined}>

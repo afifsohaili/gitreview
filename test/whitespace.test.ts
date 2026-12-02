@@ -3,7 +3,9 @@ import type { DiffFile, DiffLine, Hunk, LineKind } from "../src/types"
 import {
   expandTabs,
   ignoreWhitespaceFilter,
+  lineWhitespaceText,
   normalizeEol,
+  parseWhitespaceMode,
   renderWidth,
   sameIgnoringWhitespace,
   stripTrailing,
@@ -197,6 +199,59 @@ describe("whitespaceOnlyChange", () => {
 
   it("is false for a real change", () => {
     expect(whitespaceOnlyChange("a = 1", "a = 2")).toBe(false)
+  })
+})
+
+describe("parseWhitespaceMode", () => {
+  it("defaults an empty argument to all", () => {
+    expect(parseWhitespaceMode("")).toEqual({ ok: true, mode: "all" })
+    expect(parseWhitespaceMode("   ")).toEqual({ ok: true, mode: "all" })
+  })
+
+  it("accepts every mode case-insensitively", () => {
+    expect(parseWhitespaceMode("off")).toEqual({ ok: true, mode: "off" })
+    expect(parseWhitespaceMode("TRAILING")).toEqual({ ok: true, mode: "trailing" })
+    expect(parseWhitespaceMode("All")).toEqual({ ok: true, mode: "all" })
+  })
+
+  it("trims surrounding whitespace", () => {
+    expect(parseWhitespaceMode("  off ")).toEqual({ ok: true, mode: "off" })
+    expect(parseWhitespaceMode("\ttrailing\n")).toEqual({ ok: true, mode: "trailing" })
+  })
+
+  it("returns a typed error for anything else", () => {
+    const parsed = parseWhitespaceMode("tabs")
+    expect(parsed.ok).toBe(false)
+    if (parsed.ok) return
+    expect(parsed.code).toBe("invalid-mode")
+    expect(parsed.error).toContain("expected all, trailing or off")
+    expect(parsed.error).toContain('"tabs"')
+    expect(parsed.error).toContain(":whitespace all")
+  })
+})
+
+describe("lineWhitespaceText", () => {
+  const text = "\tvalue  "
+
+  it("marks tabs and trailing spaces in all mode", () => {
+    expect(lineWhitespaceText(text, 0, 40, "all", false)).toBe("→   value··")
+  })
+
+  it("marks trailing spaces only in trailing mode", () => {
+    expect(lineWhitespaceText(text, 0, 40, "trailing", false)).toBe("\tvalue··")
+  })
+
+  it("returns the raw slice in off mode", () => {
+    expect(lineWhitespaceText(text, 0, 40, "off", false)).toBe(text)
+  })
+
+  it("applies the scroll window before marking", () => {
+    expect(lineWhitespaceText("xx\tvalue  ", 2, 20, "all", false)).toBe("→   value··")
+    expect(lineWhitespaceText(text, 0, 6, "all", false)).toBe("→   value")
+  })
+
+  it("uses ascii marks on request", () => {
+    expect(lineWhitespaceText(text, 0, 40, "all", true)).toBe(">   value..")
   })
 })
 
