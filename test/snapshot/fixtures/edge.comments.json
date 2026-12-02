@@ -1,0 +1,33 @@
+[
+  {
+    "id": "e1",
+    "path": "docs/a file with spaces.md",
+    "side": "new",
+    "line": 2,
+    "quote": "日本語のテキスト 👋",
+    "note": "emoji?",
+    "status": "queued",
+    "severity": "nit",
+    "category": "style"
+  },
+  {
+    "id": "e2",
+    "path": "docs/a file with spaces.md",
+    "side": "old",
+    "line": 2,
+    "quote": "日本語のテキスト",
+    "note": "gone",
+    "status": "queued"
+  },
+  {
+    "id": "e3",
+    "path": "src/added.ts",
+    "side": "new",
+    "line": 2,
+    "quote": "export const second = 1",
+    "note": "magic number",
+    "status": "sent",
+    "severity": "major",
+    "category": "bug"
+  }
+]

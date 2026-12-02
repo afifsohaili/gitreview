@@ -1,0 +1,306 @@
+[
+  {
+    "path": "src/review/rows.ts",
+    "rows": [
+      {
+        "kind": "hunk",
+        "header": "@@ -1,6 +1,7 @@ export function buildRows(file: DiffFile) {"
+      },
+      {
+        "kind": "line",
+        "line": {
+          "kind": "context",
+          "text": "import type { DiffFile } from \"./types\"",
+          "oldNo": 1,
+          "newNo": 1
+        },
+        "runs": null,
+        "comments": []
+      },
+      {
+        "kind": "line",
+        "line": {
+          "kind": "del",
+          "text": "import { changeRuns } from \"./highlight\"",
+          "oldNo": 2,
+          "newNo": null
+        },
+        "runs": [
+          {
+            "text": "import { ",
+            "changed": false
+          },
+          {
+            "text": "changeRuns",
+            "changed": true
+          },
+          {
+            "text": " } from \"./highlight\"",
+            "changed": false
+          }
+        ],
+        "comments": [
+          {
+            "id": "c2",
+            "path": "src/review/rows.ts",
+            "side": "old",
+            "line": 2,
+            "quote": "import { changeRuns } from \"./highlight\"",
+            "note": "dropped",
+            "status": "queued"
+          }
+        ]
+      },
+      {
+        "kind": "comment",
+        "comment": {
+          "id": "c2",
+          "path": "src/review/rows.ts",
+          "side": "old",
+          "line": 2,
+          "quote": "import { changeRuns } from \"./highlight\"",
+          "note": "dropped",
+          "status": "queued"
+        }
+      },
+      {
+        "kind": "line",
+        "line": {
+          "kind": "add",
+          "text": "import { changeRuns, charRuns } from \"./highlight\"",
+          "oldNo": null,
+          "newNo": 2
+        },
+        "runs": [
+          {
+            "text": "import { ",
+            "changed": false
+          },
+          {
+            "text": "changeRuns, charRuns",
+            "changed": true
+          },
+          {
+            "text": " } from \"./highlight\"",
+            "changed": false
+          }
+        ],
+        "comments": [
+          {
+            "id": "c1",
+            "path": "src/review/rows.ts",
+            "side": "new",
+            "line": 2,
+            "quote": "import { changeRuns, charRuns } from \"./highlight\"",
+            "note": "why both?",
+            "status": "queued",
+            "severity": "nit",
+            "category": "style"
+          }
+        ]
+      },
+      {
+        "kind": "comment",
+        "comment": {
+          "id": "c1",
+          "path": "src/review/rows.ts",
+          "side": "new",
+          "line": 2,
+          "quote": "import { changeRuns, charRuns } from \"./highlight\"",
+          "note": "why both?",
+          "status": "queued",
+          "severity": "nit",
+          "category": "style"
+        }
+      },
+      {
+        "kind": "line",
+        "line": {
+          "kind": "context",
+          "text": "",
+          "oldNo": 3,
+          "newNo": 3
+        },
+        "runs": null,
+        "comments": []
+      },
+      {
+        "kind": "line",
+        "line": {
+          "kind": "context",
+          "text": "export function buildRows(file: DiffFile) {",
+          "oldNo": 4,
+          "newNo": 4
+        },
+        "runs": null,
+        "comments": []
+      },
+      {
+        "kind": "line",
+        "line": {
+          "kind": "del",
+          "text": "  return file.hunks",
+          "oldNo": 5,
+          "newNo": null
+        },
+        "runs": [
+          {
+            "text": "  ",
+            "changed": false
+          },
+          {
+            "text": "return file.hunks",
+            "changed": true
+          }
+        ],
+        "comments": []
+      },
+      {
+        "kind": "line",
+        "line": {
+          "kind": "add",
+          "text": "  const rows = file.hunks.flatMap((hunk) => hunk.lines)",
+          "oldNo": null,
+          "newNo": 5
+        },
+        "runs": [
+          {
+            "text": "  ",
+            "changed": false
+          },
+          {
+            "text": "const rows = file.hunks.flatMap((hunk) => hunk.lines)",
+            "changed": true
+          }
+        ],
+        "comments": []
+      },
+      {
+        "kind": "line",
+        "line": {
+          "kind": "add",
+          "text": "  return rows",
+          "oldNo": null,
+          "newNo": 6
+        },
+        "runs": null,
+        "comments": [
+          {
+            "id": "c5",
+            "path": "src/review/rows.ts",
+            "side": "new",
+            "line": 6,
+            "quote": "  return rows",
+            "note": "naming",
+            "status": "detached",
+            "severity": "major",
+            "category": "bug",
+            "endLine": 6,
+            "suggestion": "return lines"
+          }
+        ]
+      },
+      {
+        "kind": "comment",
+        "comment": {
+          "id": "c5",
+          "path": "src/review/rows.ts",
+          "side": "new",
+          "line": 6,
+          "quote": "  return rows",
+          "note": "naming",
+          "status": "detached",
+          "severity": "major",
+          "category": "bug",
+          "endLine": 6,
+          "suggestion": "return lines"
+        }
+      },
+      {
+        "kind": "line",
+        "line": {
+          "kind": "context",
+          "text": "}",
+          "oldNo": 6,
+          "newNo": 7
+        },
+        "runs": null,
+        "comments": []
+      },
+      {
+        "kind": "hunk",
+        "header": "@@ -20,3 +21,4 @@ export function buildRows(file: DiffFile) {"
+      },
+      {
+        "kind": "line",
+        "line": {
+          "kind": "context",
+          "text": "  const header = \"@@ -1 +1 @@\"",
+          "oldNo": 20,
+          "newNo": 21
+        },
+        "runs": null,
+        "comments": []
+      },
+      {
+        "kind": "line",
+        "line": {
+          "kind": "context",
+          "text": "  return header",
+          "oldNo": 21,
+          "newNo": 22
+        },
+        "runs": null,
+        "comments": []
+      },
+      {
+        "kind": "line",
+        "line": {
+          "kind": "context",
+          "text": "}",
+          "oldNo": 22,
+          "newNo": 23
+        },
+        "runs": null,
+        "comments": []
+      },
+      {
+        "kind": "line",
+        "line": {
+          "kind": "add",
+          "text": "// trailing addition",
+          "oldNo": null,
+          "newNo": 24
+        },
+        "runs": null,
+        "comments": [
+          {
+            "id": "c3",
+            "path": "src/review/rows.ts",
+            "side": "new",
+            "line": 24,
+            "quote": "// trailing addition",
+            "note": "leftover?",
+            "status": "sent",
+            "severity": "minor",
+            "category": "question"
+          }
+        ]
+      },
+      {
+        "kind": "comment",
+        "comment": {
+          "id": "c3",
+          "path": "src/review/rows.ts",
+          "side": "new",
+          "line": 24,
+          "quote": "// trailing addition",
+          "note": "leftover?",
+          "status": "sent",
+          "severity": "minor",
+          "category": "question"
+        }
+      }
+    ]
+  }
+]

@@ -1,0 +1,19 @@
+diff --git a/src/review/rows.ts b/src/review/rows.ts
+index 1111111..2222222 100644
+--- a/src/review/rows.ts
++++ b/src/review/rows.ts
+@@ -1,6 +1,7 @@ export function buildRows(file: DiffFile) {
+ import type { DiffFile } from "./types"
+-import { changeRuns } from "./highlight"
++import { changeRuns, charRuns } from "./highlight"
+ 
+ export function buildRows(file: DiffFile) {
+-  return file.hunks
++  const rows = file.hunks.flatMap((hunk) => hunk.lines)
++  return rows
+ }
+@@ -20,3 +21,4 @@ export function buildRows(file: DiffFile) {
+   const header = "@@ -1 +1 @@"
+   return header
+ }
++// trailing addition
