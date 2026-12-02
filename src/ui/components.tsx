@@ -2,11 +2,37 @@ import { For } from "solid-js"
 import type { DiffLine } from "../types"
 import type { Comment } from "../comments"
 import type { Run } from "../highlight"
-import { sliceRuns, sliceText } from "../text"
+import type { Token, TokenKind } from "../syntax"
+import { sliceText } from "../text"
+import { composeLine } from "./line-runs"
 import { STATUS_MARK } from "../patch"
 import type { TreeRow } from "../tree"
 import { C, STATUS_COLOR } from "./theme"
+import { resolveGlyphs } from "./theme-detect"
 import { categoryLabel, categoryOf, severityColor, severityMark, severityOf } from "../comments"
+
+const G = resolveGlyphs(process.env)
+
+function syntaxColor(kind: TokenKind): string {
+  switch (kind) {
+    case "keyword":
+      return C.hunk
+    case "string":
+      return C.add
+    case "number":
+      return C.accent
+    case "comment":
+      return C.muted
+    case "type":
+      return C.comment
+    case "function":
+      return C.accent
+    case "punctuation":
+      return C.dim
+    default:
+      return C.text
+  }
+}
 
 export type TreeDir = Extract<TreeRow, { kind: "dir" }>
 export type TreeFile = Extract<TreeRow, { kind: "file" }>
@@ -25,7 +51,7 @@ export function TreeDirView(props: { row: TreeDir }) {
   return (
     <text wrapMode="none">
       <Span fg={C.dim}>{"  ".repeat(props.row.depth)}</Span>
-      <Span fg={C.hunk}>{props.row.collapsed ? "▸ " : "▾ "}</Span>
+      <Span fg={C.hunk}>{props.row.collapsed ? G.treeClosed : G.treeOpen} </Span>
       <Span fg={C.text}>{props.row.name}/ </Span>
       <Span fg={C.muted}>{props.row.files}</Span>
       <Span fg={C.add}> +{props.row.additions}</Span>
@@ -67,6 +93,7 @@ export function HunkView(props: { header: string }) {
 export function LineView(props: {
   line: DiffLine
   runs: Run[] | null
+  syntax?: Token[] | null
   selected: boolean
   left: number
   width: number
@@ -74,7 +101,10 @@ export function LineView(props: {
   const line = props.line
   const background = line.kind === "add" ? C.addBg : line.kind === "del" ? C.delBg : undefined
   const changed = line.kind === "add" ? C.addChangedBg : C.delChangedBg
-  const runs = () => (props.runs ? sliceRuns(props.runs, props.left, props.width) : null)
+  const segments = () =>
+    props.syntax || props.runs
+      ? composeLine(line.text, props.syntax ?? null, props.runs, props.left, props.width)
+      : null
   return (
     <text wrapMode="none" bg={props.selected ? C.selected : background}>
       <Span fg={props.selected ? C.accent : C.dim}>{String(line.oldNo ?? "").padStart(4)}</Span>
@@ -82,13 +112,13 @@ export function LineView(props: {
       <Span fg={props.selected ? C.accent : C.muted}>{String(line.newNo ?? "").padStart(4)}</Span>
       <Span fg={C.dim}> </Span>
       <Span fg={line.kind === "add" ? C.add : line.kind === "del" ? C.del : C.muted}>
-        {line.kind === "add" ? "+" : line.kind === "del" ? "-" : " "}
+        {line.kind === "add" ? G.added : line.kind === "del" ? G.removed : " "}
       </Span>
-      {runs() ? (
-        <For each={runs()}>
-          {(run) => (
-            <Span fg={C.text} bg={run.changed ? changed : undefined}>
-              {run.text}
+      {segments() ? (
+        <For each={segments()}>
+          {(segment) => (
+            <Span fg={syntaxColor(segment.kind)} bg={segment.changed ? changed : undefined}>
+              {segment.text}
             </Span>
           )}
         </For>

@@ -1,4 +1,5 @@
 import type { DiffFile, Side } from "./types"
+import { C } from "./ui/theme"
 
 export const SEVERITIES = ["blocking", "major", "minor", "nit", "praise"] as const
 export type Severity = (typeof SEVERITIES)[number]
@@ -30,14 +31,6 @@ const SEVERITY_MARK: Record<Severity, string> = {
   minor: "●",
   nit: "·",
   praise: "★",
-}
-
-const SEVERITY_COLOR: Record<Severity, string> = {
-  blocking: "#f85149",
-  major: "#db6d28",
-  minor: "#e3b341",
-  nit: "#8b949e",
-  praise: "#3fb950",
 }
 
 const CATEGORY_LABEL: Record<Category, string> = {
@@ -72,7 +65,7 @@ export function severityMark(severity?: Severity): string {
 }
 
 export function severityColor(severity?: Severity): string {
-  return SEVERITY_COLOR[severity ?? DEFAULT_SEVERITY]
+  return C[severity ?? DEFAULT_SEVERITY]
 }
 
 export function categoryLabel(category?: Category): string {
