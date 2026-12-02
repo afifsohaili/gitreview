@@ -377,6 +377,8 @@ export function App(props: AppProps) {
   useKeyboard(
     (key) => {
       const name = key.name
+      // Terminals disagree on shift: some report "J", some "j" with shift.
+      const upper = key.shift === true || (typeof key.sequence === "string" && /^[A-Z]$/.test(key.sequence))
 
       if (composer()) {
         if (name === "escape") return setComposer(null)
@@ -407,14 +409,11 @@ export function App(props: AppProps) {
 
       if (key.ctrl && name === "c") return quit()
       if (name === "q") return quit()
-      if (name === "j" || name === "down") return move(1)
-      if (name === "k" || name === "up") return move(-1)
+      if (name === "j" || name === "down") return upper ? moveFile(1) : move(1)
+      if (name === "k" || name === "up") return upper ? moveFile(-1) : move(-1)
       if (name === "pagedown" || (key.ctrl && name === "d")) return move(view())
       if (name === "pageup" || (key.ctrl && name === "u")) return move(-view())
-      if (name === "G" || (name === "g" && key.shift)) return move(rows().length)
-      if (name === "g") return move(-rows().length)
-      if (name === "J") return moveFile(1)
-      if (name === "K") return moveFile(-1)
+      if (name === "g" || name === "G") return move(upper ? rows().length : -rows().length)
       if (name === "return") return openComposer()
       if (name === "d") {
         const target = currentComment()
@@ -423,14 +422,15 @@ export function App(props: AppProps) {
         persist()
         return setStatus("comment removed")
       }
-      if (name === "s") return void send()
-      if (name === "S") {
+      if (name === "s" || name === "S") {
+        if (!upper) return void send()
         const target = currentComment()
         if (!target) return setStatus("cursor is not on a comment")
         return void send(target)
       }
       if (name === "o") return void openPicker()
-      if (name === "r") {
+      if (name === "r" || name === "R") {
+        if (upper) return void reload("reloaded")
         const file = currentFile()
         if (!file) return
         setReviewed((set) => {
@@ -466,7 +466,6 @@ export function App(props: AppProps) {
         setTop(0)
         return
       }
-      if (name === "R") return void reload("reloaded")
       if (name === "w") return toggleWatch()
     },
     {},
@@ -578,7 +577,7 @@ export function App(props: AppProps) {
           bottom={3}
           left={treeWidth()}
           right={1}
-          height={3}
+          height={4}
           border
           borderStyle="single"
           borderColor={C.accent}
