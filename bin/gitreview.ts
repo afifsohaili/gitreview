@@ -5,4 +5,4 @@ import { ensureSolidTransformPlugin } from "@opentui/solid/bun-plugin"
 ensureSolidTransformPlugin()
 
 const { main } = await import("../src/main.tsx")
-await main(process.argv.slice(2))
+process.exitCode = await main(process.argv.slice(2))
