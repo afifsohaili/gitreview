@@ -19,8 +19,11 @@ pane=$(jq -r '.result.root_pane.pane_id' <<<"$created")
 
 cleanup() {
   herdr tab close "$tab" >/dev/null 2>&1 || true
+  [ -n "${keymap_tab:-}" ] && herdr tab close "$keymap_tab" >/dev/null 2>&1 || true
   [ -n "${export_dir:-}" ] && rm -rf "$export_dir"
   [ -n "${state_dir:-}" ] && rm -rf "$state_dir"
+  [ -n "${keymap_config:-}" ] && rm -f "$keymap_config"
+  [ -n "${keymap_state_dir:-}" ] && rm -rf "$keymap_state_dir"
 }
 trap cleanup EXIT
 
@@ -276,6 +279,25 @@ if [ -n "$binary" ]; then
 else
   echo "skip: no binary file in $base..working tree, metadata note not shown"
 fi
+
+main_pane=$pane
+keymap_config=$(mktemp)
+printf '%s' '{"keymap":{"move-down":["n"]}}' > "$keymap_config"
+keymap_state_dir=$(mktemp -d)
+keymap_label="smoke-keymap-$(date +%s)"
+keymap_created=$(herdr tab create --workspace "$HERDR_WORKSPACE_ID" --label "$keymap_label" --cwd "$repo" --no-focus)
+keymap_tab=$(jq -r '.result.tab.tab_id' <<<"$keymap_created")
+pane=$(jq -r '.result.root_pane.pane_id' <<<"$keymap_created")
+herdr pane run "$pane" "clear; GITREVIEW_CONFIG=$keymap_config GITREVIEW_STATE_DIR=$keymap_state_dir bun run bin/gitreview.ts $base" >/dev/null
+herdr pane wait-output "$pane" --match "target" --source visible --timeout 30000 >/dev/null \
+  || fail "the keymap pane never painted its footer"
+expect "files ·" "the keymap pane paints"
+keymap_before=$(pos)
+send n
+keymap_after=$(pos)
+[ "$keymap_before" != "$keymap_after" ] || fail "n did not move the cursor with a custom keymap ($keymap_before)"
+echo "ok: a custom keymap moves down on n"
+pane=$main_pane
 
 send q
 for _ in 1 2 3 4 5 6 7 8 9 10; do

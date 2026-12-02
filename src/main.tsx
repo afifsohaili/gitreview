@@ -174,6 +174,8 @@ async function run(argv: string[]): Promise<number> {
     prEvent: cli.prEvent,
     branch: source ? "" : await currentBranch(repo),
     tickets: config.tickets,
+    keymap: config.keymap,
+    counts: config.counts,
   }
 
   await render(() => <App {...props} />, { exitOnCtrlC: false, openConsoleOnError: false })
