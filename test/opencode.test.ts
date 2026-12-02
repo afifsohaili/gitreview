@@ -35,31 +35,46 @@ afterEach(() => {
 })
 
 describe("sendPrompt", () => {
-  it("posts the review as a v2 prompt on the chosen session", async () => {
+  it("posts the flat text shape this server accepts", async () => {
     stub(() => json({ data: { id: "msg_1" } }))
     await sendPrompt("ses_abc", "1. src/a.ts:3\n   > x\n   fix it")
 
     expect(calls).toHaveLength(1)
     expect(calls[0].url).toBe("http://127.0.0.1:4999/api/session/ses_abc/prompt")
     expect(calls[0].method).toBe("POST")
-    expect(calls[0].body).toEqual({ prompt: { text: "1. src/a.ts:3\n   > x\n   fix it" }, delivery: "queue" })
+    expect(calls[0].body).toEqual({ text: "1. src/a.ts:3\n   > x\n   fix it", delivery: "queue" })
     expect(calls[0].auth.startsWith("Basic ")).toBe(true)
   })
 
-  it("falls back to the legacy message shape when the server rejects the v2 payload", async () => {
-    stub((call) => (call.url.endsWith("/prompt") ? json({ error: "bad payload" }, 400) : json({ data: {} })))
+  it("retries with the v2 prompt object when the flat text is rejected", async () => {
+    stub((call) => (call.body?.text ? json({ message: "Missing key at [text]" }, 400) : json({ data: {} })))
+    await sendPrompt("ses_abc", "hello")
+
+    expect(calls).toHaveLength(2)
+    expect(calls[1].body).toEqual({ prompt: { text: "hello" }, delivery: "queue" })
+  })
+
+  it("falls back to the legacy message endpoint when /prompt does not exist", async () => {
+    stub((call) => (call.url.endsWith("/prompt") ? new Response("", { status: 404 }) : json({ data: {} })))
     await sendPrompt("ses_abc", "hello")
 
     expect(calls.map((call) => call.url)).toEqual([
       "http://127.0.0.1:4999/api/session/ses_abc/prompt",
+      "http://127.0.0.1:4999/api/session/ses_abc/prompt",
       "http://127.0.0.1:4999/api/session/ses_abc/message",
     ])
-    expect(calls[1].body).toEqual({ parts: [{ type: "text", text: "hello" }] })
+    expect(calls[2].body).toEqual({ parts: [{ type: "text", text: "hello" }] })
   })
 
-  it("surfaces the server's reason when both shapes are refused", async () => {
-    stub(() => json({ error: "session not found" }, 404))
-    await expect(sendPrompt("ses_missing", "hello")).rejects.toThrow(/session not found/)
+  it("names the status and the route when every shape is refused", async () => {
+    stub(() => json({ message: "session not found" }, 404))
+    await expect(sendPrompt("ses_missing", "hello")).rejects.toThrow(/404 POST \/api\/session\/ses_missing\/message: session not found/)
+  })
+
+  it("does not retry a forbidden session", async () => {
+    stub(() => json({ message: "forbidden" }, 403))
+    await expect(sendPrompt("ses_abc", "hello")).rejects.toThrow(/403/)
+    expect(calls).toHaveLength(1)
   })
 })
 

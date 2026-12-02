@@ -82,27 +82,39 @@ export async function listSessions(directory: string, limit = 100): Promise<Sess
 }
 
 /**
- * Post the review to a session. The v2 shape is `{ prompt: { text } }`; a 4xx
- * means the server is older, so fall back to the legacy message shape rather
- * than failing a review the user just wrote.
+ * Post the review to a session. Servers disagree on the shape: 2.4.x takes a
+ * flat `{ text }` on `/prompt`, newer builds take `{ prompt: { text } }`, and
+ * older ones only have `/message` with parts. Each retry happens only when the
+ * previous call was rejected for its payload or its route, so a review is never
+ * sent twice.
  */
 export async function sendPrompt(sessionId: string, text: string): Promise<void> {
   const id = encodeURIComponent(sessionId)
-  const response = await call("POST", `/api/session/${id}/prompt`, {
-    prompt: { text },
-    delivery: "queue",
-  })
-  if (response.ok) return
+  const attempts = [
+    { path: `/api/session/${id}/prompt`, body: { text, delivery: "queue" } },
+    { path: `/api/session/${id}/prompt`, body: { prompt: { text }, delivery: "queue" } },
+    { path: `/api/session/${id}/message`, body: { parts: [{ type: "text", text }] } },
+  ]
 
-  if (response.status >= 400 && response.status < 500) {
-    const legacy = await call("POST", `/api/session/${id}/message`, {
-      parts: [{ type: "text", text }],
-    })
-    if (legacy.ok) return
-    throw new Error(`opencode refused the review (${legacy.status}): ${await detail(legacy)}`)
+  let last = "no attempt made"
+  for (const attempt of attempts) {
+    const response = await call("POST", attempt.path, attempt.body)
+    if (response.ok) return
+
+    const reason = (await response.text().catch(() => "")).slice(0, 200)
+    let message = reason
+    try {
+      const parsed = JSON.parse(reason) as { error?: unknown; message?: unknown }
+      if (typeof parsed.message === "string") message = parsed.message
+      else if (typeof parsed.error === "string") message = parsed.error
+    } catch {
+      /* keep the raw text */
+    }
+    last = `${response.status} POST ${attempt.path}${message.trim() ? `: ${message.trim()}` : ""}`
+    if (![400, 404, 422].includes(response.status)) break
   }
 
-  throw new Error(`opencode refused the review (${response.status}): ${await detail(response)}`)
+  throw new Error(`opencode refused the review (${last})`)
 }
 
 export function sessionLabel(session: Session): string {
