@@ -56,6 +56,9 @@ base is `origin/HEAD`, else `HEAD`.
 
 | Flag | Meaning |
 | --- | --- |
+| `pr <number\|url\|branch>` | review a GitHub pull request instead of a local diff |
+| `--approve` | submit the review as an approval (pr mode) |
+| `--request-changes` | submit the review requesting changes (pr mode) |
 | `[base]` | what to diff against; default `origin/HEAD`, else `HEAD` |
 | `-b, --base <ref>` | same, named |
 | `-U, --context <n>` | lines of context around each change (default 12) |

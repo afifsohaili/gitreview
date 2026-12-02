@@ -9,6 +9,8 @@ export type Cli = CliOverrides & {
   version: boolean
   help: boolean
   configPath?: string
+  pr?: string
+  prEvent?: "COMMENT" | "APPROVE" | "REQUEST_CHANGES"
 }
 
 export type ParsedArgs = { ok: true; cli: Cli } | { ok: false; error: string }
@@ -62,6 +64,13 @@ export function parseArgs(argv: string[]): ParsedArgs {
   }
   let positional: string | undefined
 
+  if (argv[0] === "pr") {
+    const ref = argv[1]
+    if (!ref || ref.startsWith("-")) return fail("pr needs a pull request number or URL")
+    cli.pr = ref
+    argv = argv.slice(2)
+  }
+
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
 
@@ -73,6 +82,10 @@ export function parseArgs(argv: string[]): ParsedArgs {
       cli.json = true
     } else if (arg === "--stat") {
       cli.stat = true
+    } else if (arg === "--approve") {
+      cli.prEvent = "APPROVE"
+    } else if (arg === "--request-changes") {
+      cli.prEvent = "REQUEST_CHANGES"
     } else if (arg === "--staged") {
       cli.staged = true
     } else if (arg === "--merge-base") {
@@ -128,11 +141,17 @@ export function parseArgs(argv: string[]): ParsedArgs {
   }
 
   if (cli.json && cli.stat) return fail("--json and --stat cannot be combined")
+  if (cli.prEvent && !cli.pr) return fail("--approve and --request-changes require the pr subcommand")
 
   return { ok: true, cli }
 }
 
 export const HELP = `gitreview [base] [options]
+       gitreview pr <number|url|branch> [options]
+
+  pr <ref>                review a GitHub pull request instead of a local diff
+  --approve               submit the review as an approval (pr mode)
+  --request-changes       submit the review requesting changes (pr mode)
 
   base                    what to diff against (default: origin/HEAD, else HEAD)
   -b, --base <ref>        same, named

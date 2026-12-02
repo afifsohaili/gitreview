@@ -344,3 +344,28 @@ describe("resolveConfig", () => {
     expect(resolved.since).toBe("yesterday")
   })
 })
+
+describe("pr mode", () => {
+  it("parses a pull request reference", () => {
+    const parsed = parseArgs(["pr", "123"])
+    expect(parsed.ok).toBe(true)
+    if (parsed.ok) expect(parsed.cli.pr).toBe("123")
+  })
+
+  it("accepts a URL and the verdict flags", () => {
+    const parsed = parseArgs(["pr", "https://github.com/o/r/pull/9", "--request-changes"])
+    expect(parsed.ok).toBe(true)
+    if (parsed.ok) {
+      expect(parsed.cli.pr).toBe("https://github.com/o/r/pull/9")
+      expect(parsed.cli.prEvent).toBe("REQUEST_CHANGES")
+    }
+  })
+
+  it("rejects a missing reference", () => {
+    expect(parseArgs(["pr"]).ok).toBe(false)
+  })
+
+  it("rejects a verdict without pr mode", () => {
+    expect(parseArgs(["--approve"]).ok).toBe(false)
+  })
+})

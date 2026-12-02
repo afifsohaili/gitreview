@@ -5,6 +5,9 @@ import { formatJson, formatStat, formatVersion, HELP, parseArgs, readVersion } f
 import { ConfigError, loadConfig, resolveConfig, type ResolvedConfig } from "./config"
 import { loadDiff, repoRoot, resolveBase, type DiffOptions } from "./git"
 import { limitFiles } from "./diff"
+import { prDiff, prInfo } from "./github"
+import { parsePatch } from "./patch"
+import type { DiffFile } from "./types"
 import { loadState } from "./state"
 
 export { HELP, parseArgs } from "./cli"
@@ -49,10 +52,10 @@ async function run(argv: string[]): Promise<number> {
   }
 
   const repo = await repoRoot(process.cwd())
-  const base = await resolveBase(repo, config.base)
+  const localBase = await resolveBase(repo, config.base)
   const options: DiffOptions = {
     cwd: repo,
-    base,
+    base: localBase,
     context: config.context,
     pathspecs: config.pathspecs,
     untracked: config.untracked,
@@ -61,7 +64,20 @@ async function run(argv: string[]): Promise<number> {
     since: config.since,
   }
 
-  const { files, note, base: diffBase } = await loadDiff(options)
+  let files: DiffFile[]
+  let note: string
+  let diffBase: string
+  if (cli.pr) {
+    const info = await prInfo(cli.pr, repo)
+    files = parsePatch(await prDiff(cli.pr, repo))
+    diffBase = `PR #${info.number}`
+    note = `${info.title} · ${info.headRefName} → ${info.baseRefName}`
+  } else {
+    const loaded = await loadDiff(options)
+    files = loaded.files
+    note = loaded.note
+    diffBase = loaded.base
+  }
 
   if (cli.json) {
     process.stdout.write(formatJson(diffBase, files))
@@ -84,6 +100,8 @@ async function run(argv: string[]): Promise<number> {
     state,
     noColor: !config.color || process.env.NO_COLOR !== undefined,
     theme: config.theme,
+    pr: cli.pr,
+    prEvent: cli.prEvent,
   }
 
   await render(() => <App {...props} />, { exitOnCtrlC: false, openConsoleOnError: false })
