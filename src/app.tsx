@@ -1,9 +1,9 @@
 /** @jsxImportSource @opentui/solid */
 import { TextAttributes, type MouseEvent as TuiMouseEvent } from "@opentui/core"
 import { useKeyboard, usePaste, useRenderer, useTerminalDimensions } from "@opentui/solid"
-import { createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js"
 import { watch } from "node:fs"
-import type { DiffFile, DiffLine } from "./types"
+import type { DiffFile, DiffLine, Side } from "./types"
 import { STATUS_MARK } from "./patch"
 import { rankFiles } from "./fuzzy"
 import {
@@ -40,6 +40,7 @@ import {
 import { ChecklistPanel } from "./ui/checklist"
 import {
   CommentView,
+  FoldView,
   HunkView,
   LineView,
   Span,
@@ -49,6 +50,7 @@ import {
   type TreeFile,
 } from "./ui/components"
 import { OutlinePanel } from "./ui/outline"
+import { foldHidingRow, foldIntent } from "./ui/fold"
 import {
   OUTLINE_COLUMN_WIDTH,
   OUTLINE_MIN_WIDTH,
@@ -56,7 +58,18 @@ import {
   outlineRows,
   outlineVisible,
 } from "./ui/outline-model"
-import { commentIndex, createRowCache, numberOf, sideOf, type LineRow } from "./review/model"
+import {
+  commentIndex,
+  createRowCache,
+  foldKey,
+  numberOf,
+  rowsForFileFolded,
+  sideOf,
+  toggleFold,
+  type FoldedRow,
+  type FoldRow,
+  type LineRow,
+} from "./review/model"
 import { rangeLoc, selectionRange, validateSelection, type SelectionFailure } from "./review/selection"
 import { budgetState, chunkPlan, elapsed, fileSize, inspectionRate, reviewSize } from "./review/budget"
 import {
@@ -316,11 +329,13 @@ export function App(props: AppProps) {
     from: string
     files: DiffFile[]
   } | null>(null)
+  const [expandedFolds, setExpandedFolds] = createSignal<ReadonlySet<string>>(new Set())
 
   let watcher: ReturnType<typeof watch> | null = null
   let watchTimer: ReturnType<typeof setTimeout> | null = null
   let dispatchKey: ((key: KeyStroke) => void) | null = null
   let replayRefusal = ""
+  let foldFileSet = ""
   const activeMacros: string[] = []
   const fileMs = new Map<string, number>()
   let fileSince = Date.now()
@@ -368,7 +383,17 @@ export function App(props: AppProps) {
   const detached = () => index().detached
   const commentCount = (path: string) => index().count(path)
 
-  const rows = createMemo(() => rowCache.rowsForFile(currentFile(), comments()))
+  const rows = createMemo<FoldedRow[]>(() =>
+    rowsForFileFolded(currentFile(), comments(), { context: 3, expanded: expandedFolds() }),
+  )
+  createEffect(() => {
+    const overlay = commitView() ?? historyDiff()
+    const list = overlay ? overlay.files : allFiles()
+    const key = list.map((file) => file.path).join("\u0000")
+    if (key === foldFileSet) return
+    foldFileSet = key
+    setExpandedFolds(new Set<string>())
+  })
   const moves = createMemo(() => rowCache.movedLineKeys(currentFile()))
   const outlineEntries = createMemo(() => outlineRows(rows()))
   const outlineShown = createMemo(() => outlineOn() && outlineVisible(dimensions().width, split()))
@@ -531,12 +556,8 @@ export function App(props: AppProps) {
   }
 
   const jumpToMark = (mark: Mark, record: boolean) => {
-    const file = files().find((item) => item.path === mark.path)
-    const list = rowCache.rowsForFile(file, comments())
     selectFile(mark.path)
-    const index = list.findIndex(
-      (row) => row.kind === "line" && sideOf(row.line) === mark.side && numberOf(row.line) === mark.line,
-    )
+    const index = currentFile()?.path === mark.path ? revealLine(mark.side, mark.line) : -1
     setCursor(index >= 0 ? index : 0)
     setTop(Math.max(0, index - 2))
     if (record) setJumps(pushJump(jumps(), mark))
@@ -1029,9 +1050,8 @@ export function App(props: AppProps) {
       }
       case "line": {
         const wanted = Number.parseInt(value.trim(), 10)
-        const at = rows().findIndex(
-          (row) => row.kind === "line" && numberOf(row.line) === wanted,
-        )
+        const onNew = revealLine("new", wanted)
+        const at = onNew >= 0 ? onNew : revealLine("old", wanted)
         if (at < 0) return setError(`line: ${wanted} is not in ${currentPath() || "this file"}; check the number`)
         setCursor(at)
         setTop(Math.max(0, at - 3))
@@ -1226,6 +1246,24 @@ export function App(props: AppProps) {
     return -1
   }
 
+  const matchRow = (list: readonly FoldedRow[], side: Side, line: number): number =>
+    list.findIndex((row) => row.kind === "line" && sideOf(row.line) === side && numberOf(row.line) === line)
+
+  /** Index of a line in the folded rows, opening the fold that hides it. */
+  const revealLine = (side: Side, line: number): number => {
+    const visible = matchRow(rows(), side, line)
+    if (visible >= 0) return visible
+    const plain = rowCache.rowsForFile(currentFile(), comments())
+    const hidden = matchRow(plain, side, line)
+    if (hidden < 0) return -1
+    const fold = foldHidingRow(rows(), plain, hidden)
+    const path = currentFile()?.path ?? ""
+    if (!fold || !path) return -1
+    const key = foldKey(path, fold)
+    setExpandedFolds((set) => (set.has(key) ? set : toggleFold(set, key)))
+    return matchRow(rows(), side, line)
+  }
+
   const searchOutcome = createMemo(() => findMatches(files(), searchQuery()))
   const searchMatches = createMemo<SearchMatch[]>(() => {
     const outcome = searchOutcome()
@@ -1245,10 +1283,7 @@ export function App(props: AppProps) {
     const file = files().find((item) => item.path === match.path)
     if (!file) return
     selectFile(match.path)
-    const list = rowCache.rowsForFile(file, comments())
-    const index = list.findIndex(
-      (row) => row.kind === "line" && sideOf(row.line) === match.side && numberOf(row.line) === match.line,
-    )
+    const index = revealLine(match.side, match.line)
     setCursor(index >= 0 ? index : 0)
     setTop(Math.max(0, index - 3))
     if (focusMode()) {
@@ -1280,7 +1315,43 @@ export function App(props: AppProps) {
     return file && file.includes("/") ? file.slice(0, file.lastIndexOf("/")) : ""
   }
 
+  const clearFileFolds = (): number => {
+    const path = currentFile()?.path ?? ""
+    if (!path) return 0
+    const prefix = `${path}:`
+    const current = expandedFolds()
+    const remaining = [...current].filter((key) => !key.startsWith(prefix))
+    const cleared = current.size - remaining.length
+    if (cleared > 0) setExpandedFolds(new Set(remaining))
+    return cleared
+  }
+
+  const fileFoldCount = (): number => {
+    const path = currentFile()?.path ?? ""
+    if (!path) return 0
+    const prefix = `${path}:`
+    let count = 0
+    for (const key of expandedFolds()) if (key.startsWith(prefix)) count++
+    return count
+  }
+
+  const openFold = (row: FoldRow): void => {
+    const path = currentFile()?.path ?? ""
+    if (!path) return
+    const key = foldKey(path, row)
+    const closing = expandedFolds().has(key)
+    setExpandedFolds((set) => toggleFold(set, key))
+    setStatus(closing ? "fold closed" : "fold opened")
+  }
+
   const foldDir = (mode: "open" | "close" | "toggle") => {
+    const row = rows()[cursor()]
+    const intent = foldIntent(mode, row?.kind === "fold", fileFoldCount())
+    if (intent === "fold" && row?.kind === "fold") return openFold(row)
+    if (intent === "folds") {
+      clearFileFolds()
+      return setStatus("folds cleared")
+    }
     const dir = currentDir()
     if (!dir) return
     setCollapsed((set) => {
@@ -1435,11 +1506,21 @@ export function App(props: AppProps) {
         suggestion: suggesting ? suggestion : undefined,
       }),
     ])
+    const side = sideOf(target.line)
+    const lineNo = numberOf(target.line)
+    const at = rows().findIndex(
+      (row) => row.kind === "line" && sideOf(row.line) === side && numberOf(row.line) === lineNo,
+    )
+    if (at >= 0) {
+      setCursor(at)
+      if (at < top()) setTop(Math.max(0, at))
+      else if (at > top() + view() - 1) setTop(Math.max(0, at - view() + 1))
+    }
     persist()
-    const view = commitView()
+    const commit = commitView()
     setStatus(
-      view
-        ? `comment queued · ${draftSeverity()}/${draftCategory()} · commit ${view.short} · sends against ${props.base}`
+      commit
+        ? `comment queued · ${draftSeverity()}/${draftCategory()} · commit ${commit.short} · sends against ${props.base}`
         : `comment queued · ${draftSeverity()}/${draftCategory()}`,
     )
   }
@@ -1502,6 +1583,7 @@ export function App(props: AppProps) {
 
   const applyReload = (next: DiffFile[], note: string, reason: string) => {
     setAllFiles(next)
+    setExpandedFolds(new Set<string>())
     setComments((list) => reanchor(list, next))
     setSelecting(null)
     if (!next.some((file) => file.path === currentPath())) setCurrentPath(next[0]?.path ?? "")
@@ -2519,6 +2601,8 @@ export function App(props: AppProps) {
                 {(row, index) =>
                   row.kind === "hunk" ? (
                     <HunkView header={row.header} />
+                  ) : row.kind === "fold" ? (
+                    <FoldView hidden={row.hidden} selected={bodyTop() + index() === cursor()} />
                   ) : row.kind === "comment" ? (
                     <CommentView comment={row.comment} selected={bodyTop() + index() === cursor()} />
                   ) : (

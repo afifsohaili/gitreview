@@ -1,4 +1,4 @@
-import type { Row } from "./model"
+import type { FoldedRow } from "./model"
 
 /**
  * One hunk and the rows that belong to it. `start..end` are inclusive indices
@@ -20,7 +20,7 @@ export type FocusProgress = { done: number; total: number; percent: number }
 export const FOCUS_CONTEXT = 3
 
 /** Split the row list at every hunk row. A file with no hunks has no blocks. */
-export function hunkBlocks(rows: readonly Row[]): FocusBlock[] {
+export function hunkBlocks(rows: readonly FoldedRow[]): FocusBlock[] {
   const blocks: FocusBlock[] = []
   let current: FocusBlock | null = null
 
@@ -44,7 +44,7 @@ export function hunkBlocks(rows: readonly Row[]): FocusBlock[] {
 }
 
 /** Block indices whose identity is not in `seen`, in file order. */
-export function focusQueue(rows: readonly Row[], seen: ReadonlySet<number>): number[] {
+export function focusQueue(rows: readonly FoldedRow[], seen: ReadonlySet<number>): number[] {
   const queue: number[] = []
   const blocks = hunkBlocks(rows)
   for (let index = 0; index < blocks.length; index++) if (!seen.has(index)) queue.push(index)
@@ -71,7 +71,11 @@ export function focusBounds(block: FocusBlock, context: number, length: number):
   return { from, to: Math.max(from, to) }
 }
 
-export function focusWindow(rows: readonly Row[], block: FocusBlock, context: number): Row[] {
+export function focusWindow(
+  rows: readonly FoldedRow[],
+  block: FocusBlock,
+  context: number,
+): FoldedRow[] {
   const { from, to } = focusBounds(block, context, rows.length)
   return to < from ? [] : rows.slice(from, to + 1)
 }

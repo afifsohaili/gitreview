@@ -18,6 +18,7 @@ import {
   type FoldRow,
 } from "../src/review/model"
 import { estimateRowsBytes } from "../src/review/memory"
+import { foldHidingRow, foldIntent } from "../src/ui/fold"
 import type { Comment } from "../src/comments"
 import type { DiffFile, DiffLine } from "../src/types"
 
@@ -701,5 +702,71 @@ describe("foldStats", () => {
   test("reports zero for rows without folds", () => {
     const rows = rowsForFile(foldFile("src/fold.ts", contextRun(6)), [])
     expect(foldStats(rows)).toEqual({ rows: 7, folds: 0, hidden: 0 })
+  })
+})
+
+describe("foldIntent", () => {
+  test("za on a fold row opens that fold", () => {
+    expect(foldIntent("toggle", true, 0)).toBe("fold")
+  })
+
+  test("za on any other row keeps the directory toggle", () => {
+    expect(foldIntent("toggle", false, 2)).toBe("directory")
+  })
+
+  test("zc clears the file's folds before the directory", () => {
+    expect(foldIntent("close", true, 1)).toBe("folds")
+    expect(foldIntent("close", false, 2)).toBe("folds")
+  })
+
+  test("zc with no expanded folds still closes the directory", () => {
+    expect(foldIntent("close", false, 0)).toBe("directory")
+  })
+
+  test("zo stays the directory-open key", () => {
+    expect(foldIntent("open", true, 3)).toBe("directory")
+    expect(foldIntent("open", false, 0)).toBe("directory")
+  })
+})
+
+describe("foldHidingRow", () => {
+  test("maps a hidden line to the fold that swallows it", () => {
+    const file = foldFile("src/fold.ts", contextRun(10))
+    const plain = rowsForFile(file, [])
+    const folded = rowsForFileFolded(file, [], { context: 3 })
+    const target = plain.findIndex((row) => row.kind === "line" && numberOf(row.line) === 5)
+
+    expect(foldHidingRow(folded, plain, target)).toEqual({
+      kind: "fold",
+      hidden: 4,
+      afterLine: 2,
+    })
+  })
+
+  test("returns null for a visible line", () => {
+    const file = foldFile("src/fold.ts", contextRun(10))
+    const plain = rowsForFile(file, [])
+    const folded = rowsForFileFolded(file, [], { context: 3 })
+    const target = plain.findIndex((row) => row.kind === "line" && numberOf(row.line) === 1)
+
+    expect(foldHidingRow(folded, plain, target)).toBeNull()
+  })
+
+  test("returns null when no fold hides the row", () => {
+    const file = foldFile("src/fold.ts", contextRun(6))
+    const plain = rowsForFile(file, [])
+    const folded = rowsForFileFolded(file, [], { context: 3 })
+    const target = plain.findIndex((row) => row.kind === "line" && numberOf(row.line) === 3)
+
+    expect(foldHidingRow(folded, plain, target)).toBeNull()
+  })
+
+  test("returns null for an index outside the plain rows", () => {
+    const file = foldFile("src/fold.ts", contextRun(10))
+    const plain = rowsForFile(file, [])
+    const folded = rowsForFileFolded(file, [], { context: 3 })
+
+    expect(foldHidingRow(folded, plain, -1)).toBeNull()
+    expect(foldHidingRow(folded, plain, plain.length)).toBeNull()
   })
 })

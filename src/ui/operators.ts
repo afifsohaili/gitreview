@@ -1,5 +1,5 @@
 import type { Comment } from "../comments"
-import { numberOf, type Row } from "../review/model"
+import { numberOf, type FoldedRow } from "../review/model"
 
 export type Operator = "yank" | "delete" | "comment" | "jump"
 
@@ -10,7 +10,7 @@ export type OperatorParse = {
 
 export type OperatorSource = {
   path: string
-  rows: Row[]
+  rows: readonly FoldedRow[]
 }
 
 export type OperatorTarget = {
@@ -40,7 +40,7 @@ export function parseOperator(key: string, pending: string): OperatorParse | nul
   return null
 }
 
-function lineNumbers(rows: Row[], anchor: number, cursor: number): number[] {
+function lineNumbers(rows: readonly FoldedRow[], anchor: number, cursor: number): number[] {
   const from = Math.max(0, Math.min(anchor, cursor))
   const to = Math.min(rows.length - 1, Math.max(anchor, cursor))
   const picked: number[] = []
