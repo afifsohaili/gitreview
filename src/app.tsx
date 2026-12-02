@@ -22,14 +22,7 @@ import {
   TreeFileView,
   type TreeFile,
 } from "./ui/components"
-import {
-  commentIndex,
-  maxLineWidth,
-  numberOf,
-  rowsForFile,
-  sideOf,
-  type LineRow,
-} from "./review/model"
+import { commentIndex, createRowCache, numberOf, sideOf, type LineRow } from "./review/model"
 import { ComposerOverlay, FilterOverlay, GoToOverlay, PickerOverlay } from "./ui/overlays"
 
 export type AppProps = {
@@ -44,6 +37,7 @@ export type AppProps = {
 export function App(props: AppProps) {
   const renderer = useRenderer()
   const dimensions = useTerminalDimensions()
+  const rowCache = createRowCache()
 
   const [allFiles, setAllFiles] = createSignal<DiffFile[]>(props.initialFiles)
   const [noise, setNoise] = createSignal(props.state?.noiseFilter ?? false)
@@ -99,14 +93,14 @@ export function App(props: AppProps) {
   )
   const tree = createMemo(() => buildTree(files(), collapsed()))
   const currentFile = createMemo(() => files().find((file) => file.path === currentPath()) ?? files()[0])
-  const maxLine = createMemo(() => maxLineWidth(currentFile()))
+  const maxLine = createMemo(() => rowCache.maxLineWidth(currentFile()))
 
   const index = createMemo(() => commentIndex(comments()))
   const queued = () => index().queued
   const detached = () => index().detached
   const commentCount = (path: string) => index().count(path)
 
-  const rows = createMemo(() => rowsForFile(currentFile(), comments()))
+  const rows = createMemo(() => rowCache.rowsForFile(currentFile(), comments()))
 
   const persist = () => {
     const target = session()

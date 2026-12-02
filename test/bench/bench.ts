@@ -1,6 +1,6 @@
 import { buildTree } from "../../src/tree"
 import { parsePatch } from "../../src/patch"
-import { commentIndex, maxLineWidth, rowsForFile } from "../../src/review/model"
+import { commentIndex, createRowCache, maxLineWidth, rowsForFile } from "../../src/review/model"
 import { rankFiles } from "../../src/fuzzy"
 import type { Comment } from "../../src/comments"
 import type { DiffFile } from "../../src/types"
@@ -64,6 +64,26 @@ measure("rows: one file with 20 comments", 8, `${parsed[0].hunks.length} hunks`,
 measure("row set: every file", 60, `${parsed.length} files`, () => {
   for (const file of parsed) rowsForFile(file, [])
 })
+
+const everyFileComments: Comment[] = parsed.flatMap((file, index) => [
+  { id: `t${index}a`, path: file.path, side: "new", line: 1, quote: "x", note: "first", status: "queued" },
+  { id: `t${index}b`, path: file.path, side: "new", line: 3, quote: "y", note: "second", status: "queued" },
+])
+const lineCount = parsed.reduce(
+  (total, file) => total + file.hunks.reduce((count, hunk) => count + hunk.lines.length, 0),
+  0,
+)
+
+const keystrokeCache = createRowCache()
+keystrokeCache.rowsForFile(parsed[0], everyFileComments)
+measure("keystroke: cached rebuild, 48k lines", 4, `${lineCount} lines, one file`, () => {
+  keystrokeCache.rowsForFile(parsed[0], everyFileComments)
+})
+
+const everyFileCache = createRowCache()
+measure("rows: every file with 2 comments", 80, `${parsed.length} files`, () => {
+  for (const file of parsed) everyFileCache.rowsForFile(file, everyFileComments)
+})
 measure("maxLineWidth: every file", 20, `${parsed.length} files`, () => {
   for (const file of parsed) maxLineWidth(file)
 })
@@ -81,11 +101,11 @@ if (asJson) {
   process.stdout.write(JSON.stringify(results, null, 2) + "\n")
 } else {
   const pad = (value: string, width: number) => value.padEnd(width)
-  console.log(pad("benchmark", 36) + pad("median", 10) + pad("budget", 10) + "detail")
+  console.log(pad("benchmark", 42) + pad("median", 10) + pad("budget", 10) + "detail")
   for (const result of results) {
     const flag = result.ms > result.budget ? "OVER" : "ok"
     console.log(
-      pad(result.name, 36) +
+      pad(result.name, 42) +
         pad(`${result.ms.toFixed(2)} ms`, 10) +
         pad(`${result.budget} ms ${flag}`, 10) +
         result.detail,
