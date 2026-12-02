@@ -1,4 +1,4 @@
-import type { Row } from "../review/model"
+import type { FoldedRow } from "../review/model"
 
 export const OUTLINE_LIMIT = 200
 export const OUTLINE_COLUMN_WIDTH = 10
@@ -60,7 +60,7 @@ function functionNameOf(header: string): string {
 }
 
 /** One entry per hunk: where it sits in the rendered rows and what it holds. */
-export function outlineRows(rows: Row[]): OutlineEntry[] {
+export function outlineRows(rows: readonly FoldedRow[]): OutlineEntry[] {
   const entries: OutlineEntry[] = []
   let current: OutlineEntry | null = null
 
@@ -89,7 +89,7 @@ export function outlineRows(rows: Row[]): OutlineEntry[] {
     if (row.kind === "line") {
       if (row.line.kind === "add") current.added++
       else if (row.line.kind === "del") current.removed++
-    } else {
+    } else if (row.kind === "comment") {
       current.comments++
     }
   }

@@ -1,4 +1,4 @@
-import type { Row } from "../review/model"
+import type { FoldedRow } from "../review/model"
 import type { TreeRow } from "../tree"
 import type { SplitRow } from "./view"
 
@@ -10,7 +10,7 @@ export type HitTestInput = {
   y: number
   treeWidth: number
   top: number
-  rows: readonly Row[]
+  rows: readonly FoldedRow[]
   treeTop?: number
   contentTop?: number
   height?: number
@@ -53,6 +53,7 @@ export function hitTestSplit(input: SplitHitInput): Hit {
   if (!row) return { kind: "line", row: input.top + local }
   if (row.kind === "hunk") return { kind: "hunk", row: row.row }
   if (row.kind === "comment") return { kind: "comment", row: row.row }
+  if (row.kind === "fold") return { kind: "line", row: row.row }
   const leftWidth = input.splitLeftWidth ?? 0
   const localX = input.x - input.treeWidth - 1
   const cell = localX <= leftWidth ? (row.left ?? row.right) : (row.right ?? row.left)

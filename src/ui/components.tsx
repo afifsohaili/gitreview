@@ -103,6 +103,15 @@ export function HunkView(props: { header: string }) {
   )
 }
 
+export function FoldView(props: { hidden: number; selected: boolean }) {
+  return (
+    <text wrapMode="none" bg={props.selected ? C.selected : undefined}>
+      <Span fg={C.dim}>{"      "}</Span>
+      <Span fg={C.muted}>{`⋯ ${props.hidden} hidden line${props.hidden === 1 ? "" : "s"}`}</Span>
+    </text>
+  )
+}
+
 export function LineView(props: {
   line: DiffLine
   runs: Run[] | null

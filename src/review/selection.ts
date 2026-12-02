@@ -1,5 +1,5 @@
 import type { Side } from "../types"
-import { numberOf, sideOf, type LineRow, type Row } from "./model"
+import { numberOf, sideOf, type FoldedRow, type LineRow } from "./model"
 
 /**
  * A visual selection over diff lines. `start`/`end` are line numbers on one
@@ -23,7 +23,7 @@ export type SelectionFailure =
   | { reason: "mixed-side"; sides: [Side, Side] }
   | { reason: "across-hunks" }
 
-export function selectionRange(rows: Row[], anchor: number, cursor: number): SelectionRange | null {
+export function selectionRange(rows: readonly FoldedRow[], anchor: number, cursor: number): SelectionRange | null {
   if (rows.length === 0) return null
   const from = Math.max(0, Math.min(anchor, cursor))
   const to = Math.min(rows.length - 1, Math.max(anchor, cursor))
@@ -47,7 +47,7 @@ export function selectionRange(rows: Row[], anchor: number, cursor: number): Sel
   }
 }
 
-export function validateSelection(rows: Row[], range: SelectionRange | null): SelectionFailure | null {
+export function validateSelection(rows: readonly FoldedRow[], range: SelectionRange | null): SelectionFailure | null {
   if (!range || range.rows.length === 0) return { reason: "empty" }
 
   const sides: Side[] = []
@@ -66,7 +66,7 @@ export function validateSelection(rows: Row[], range: SelectionRange | null): Se
   return null
 }
 
-export function isSelected(row: Row, range: SelectionRange | null): boolean {
+export function isSelected(row: FoldedRow, range: SelectionRange | null): boolean {
   if (!range || row.kind !== "line") return false
   if (sideOf(row.line) !== range.side) return false
   const number = numberOf(row.line)

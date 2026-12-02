@@ -1,7 +1,7 @@
 import { For, Show } from "solid-js"
 import type { DiffLine } from "../types"
 import type { Comment } from "../comments"
-import type { LineRow, Row } from "../review/model"
+import type { FoldedRow, LineRow } from "../review/model"
 import { C } from "./theme"
 import { Span } from "./components"
 
@@ -234,10 +234,11 @@ export type SplitCell = { line: DiffLine; row: number }
 export type SplitRow =
   | { kind: "hunk"; header: string; row: number }
   | { kind: "comment"; comment: Comment; row: number }
+  | { kind: "fold"; hidden: number; row: number }
   | { kind: "pair"; left: SplitCell | null; right: SplitCell | null }
 
 /** Pairs the model's rows without losing the row indexes the cursor uses. */
-export function splitRows(rows: Row[]): SplitRow[] {
+export function splitRows(rows: readonly FoldedRow[]): SplitRow[] {
   const out: SplitRow[] = []
   let index = 0
   while (index < rows.length) {
@@ -249,6 +250,11 @@ export function splitRows(rows: Row[]): SplitRow[] {
     }
     if (row.kind === "comment") {
       out.push({ kind: "comment", comment: row.comment, row: index })
+      index++
+      continue
+    }
+    if (row.kind === "fold") {
+      out.push({ kind: "fold", hidden: row.hidden, row: index })
       index++
       continue
     }
@@ -323,6 +329,16 @@ export function SideBySideView(props: {
             <text wrapMode="none" bg={row.row === props.selected ? C.selected : undefined}>
               <Span fg={C.dim}>{"      "}</Span>
               <Span fg={C.comment}>{row.comment.note}</Span>
+            </text>
+          )
+        }
+        if (row.kind === "fold") {
+          return (
+            <text wrapMode="none" bg={row.row === props.selected ? C.selected : undefined}>
+              <Span fg={C.dim}>{"      "}</Span>
+              <Span fg={C.muted}>
+                {`⋯ ${row.hidden} hidden line${row.hidden === 1 ? "" : "s"}`}
+              </Span>
             </text>
           )
         }

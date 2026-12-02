@@ -26,6 +26,8 @@ cleanup() {
   [ -n "${keymap_state_dir:-}" ] && rm -rf "$keymap_state_dir"
   [ -n "${whitespace_tab:-}" ] && herdr tab close "$whitespace_tab" >/dev/null 2>&1 || true
   [ -n "${whitespace_dir:-}" ] && rm -rf "$whitespace_dir"
+  [ -n "${fold_tab:-}" ] && herdr tab close "$fold_tab" >/dev/null 2>&1 || true
+  [ -n "${fold_dir:-}" ] && rm -rf "$fold_dir"
 }
 trap cleanup EXIT
 
@@ -310,6 +312,51 @@ screen | grep "indented" | grep -qE "→|>" || fail "the tab is not drawn as a m
 echo "ok: the tab is drawn as a mark"
 screen | grep -qE "spaced[·.]" || fail "trailing spaces are not drawn"
 echo "ok: trailing spaces are drawn"
+pane=$main_pane
+
+fold_dir=$(mktemp -d)
+fold_repo="$fold_dir/repo"
+mkdir -p "$fold_repo"
+git -C "$fold_repo" init -q
+for n in $(seq -w 1 30); do printf 'line %s\n' "$n"; done > "$fold_repo/long.ts"
+git -C "$fold_repo" add long.ts
+git -C "$fold_repo" -c user.email=smoke@example.com -c user.name=smoke commit -qm base
+{
+  printf 'line one\n'
+  for n in $(seq -w 2 30); do printf 'line %s\n' "$n"; done
+} > "$fold_repo/long.ts"
+fold_state_dir=$(mktemp -d)
+fold_label="smoke-fold-$(date +%s)"
+fold_created=$(herdr tab create --workspace "$HERDR_WORKSPACE_ID" --label "$fold_label" --cwd "$fold_repo" --no-focus)
+fold_tab=$(jq -r '.result.tab.tab_id' <<<"$fold_created")
+pane=$(jq -r '.result.root_pane.pane_id' <<<"$fold_created")
+herdr pane run "$pane" "clear; GITREVIEW_STATE_DIR=$fold_state_dir bun run $repo/bin/gitreview.ts HEAD" >/dev/null
+herdr pane wait-output "$pane" --match "target" --source visible --timeout 30000 >/dev/null \
+  || fail "the fold pane never painted its footer"
+expect "files ·" "the fold pane paints"
+screen | grep -qE '[0-9]+ hidden line' || fail "the unchanged run is not drawn as a fold row"
+echo "ok: a long unchanged run is one fold row"
+
+send g g
+send j j j j j j
+send z a
+expect "fold opened" "za on a fold row opens that fold"
+screen | grep -q "line 07" || fail "za did not reveal the hidden lines"
+echo "ok: za reveals the hidden lines"
+
+send z c
+expect "folds cleared" "zc clears the current file's folds"
+screen | grep -qE '[0-9]+ hidden line' || fail "zc did not collapse the fold again"
+echo "ok: zc restores the fold row"
+
+send F
+type_text "line 07"
+send return
+expect "matches" "F finds a line hidden by a fold"
+send n
+expect "long.ts:7" "search jumps to the line hidden by a fold"
+screen | grep -q "line 07" || fail "the search jump did not open the fold hiding the match"
+echo "ok: search opens the fold hiding the match"
 pane=$main_pane
 
 keymap_config=$(mktemp)
