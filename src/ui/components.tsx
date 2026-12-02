@@ -1,0 +1,127 @@
+import { For } from "solid-js"
+import type { DiffLine } from "../types"
+import type { Comment } from "../comments"
+import type { Run } from "../highlight"
+import { sliceRuns, sliceText } from "../text"
+import { STATUS_MARK } from "../patch"
+import type { TreeRow } from "../tree"
+import { C, STATUS_COLOR } from "./theme"
+
+export type TreeDir = Extract<TreeRow, { kind: "dir" }>
+export type TreeFile = Extract<TreeRow, { kind: "file" }>
+
+/** In @opentui/solid 0.3.1 a span reads colours from `style`, not from `fg`/`bg` props. */
+export const Span = (props: any) => {
+  const { fg, bg, attributes, style, children, ...rest } = props
+  return (
+    <span {...rest} style={{ fg, bg, attributes, ...style }}>
+      {children}
+    </span>
+  )
+}
+
+export function TreeDirView(props: { row: TreeDir }) {
+  return (
+    <text wrapMode="none">
+      <Span fg={C.dim}>{"  ".repeat(props.row.depth)}</Span>
+      <Span fg={C.hunk}>{props.row.collapsed ? "▸ " : "▾ "}</Span>
+      <Span fg={C.text}>{props.row.name}/ </Span>
+      <Span fg={C.muted}>{props.row.files}</Span>
+      <Span fg={C.add}> +{props.row.additions}</Span>
+      <Span fg={C.del}> -{props.row.deletions}</Span>
+    </text>
+  )
+}
+
+export function TreeFileView(props: {
+  row: TreeFile
+  current: boolean
+  reviewed: boolean
+  comments: number
+}) {
+  const file = props.row.file
+  return (
+    <text wrapMode="none" bg={props.current ? C.selected : undefined}>
+      <Span fg={C.dim}>{"  ".repeat(props.row.depth)}</Span>
+      <Span fg={props.reviewed ? C.reviewed : STATUS_COLOR[file.status]}>{STATUS_MARK[file.status]}</Span>
+      <Span fg={props.reviewed ? C.reviewed : props.current ? C.text : C.muted}>
+        {" "}
+        {file.path.split("/").pop()}
+      </Span>
+      <Span fg={props.reviewed ? C.reviewed : C.add}> +{file.additions}</Span>
+      <Span fg={props.reviewed ? C.reviewed : C.del}> -{file.deletions}</Span>
+      {props.comments > 0 ? <Span fg={C.comment}> ●{props.comments}</Span> : null}
+    </text>
+  )
+}
+
+export function HunkView(props: { header: string }) {
+  return (
+    <text wrapMode="none" fg={C.hunk} bg={C.hunkBg}>
+      {props.header}
+    </text>
+  )
+}
+
+export function LineView(props: {
+  line: DiffLine
+  runs: Run[] | null
+  selected: boolean
+  left: number
+  width: number
+}) {
+  const line = props.line
+  const background = line.kind === "add" ? C.addBg : line.kind === "del" ? C.delBg : undefined
+  const changed = line.kind === "add" ? C.addChangedBg : C.delChangedBg
+  const runs = () => (props.runs ? sliceRuns(props.runs, props.left, props.width) : null)
+  return (
+    <text wrapMode="none" bg={props.selected ? C.selected : background}>
+      <Span fg={props.selected ? C.accent : C.dim}>{String(line.oldNo ?? "").padStart(4)}</Span>
+      <Span fg={C.dim}> </Span>
+      <Span fg={props.selected ? C.accent : C.muted}>{String(line.newNo ?? "").padStart(4)}</Span>
+      <Span fg={C.dim}> </Span>
+      <Span fg={line.kind === "add" ? C.add : line.kind === "del" ? C.del : C.muted}>
+        {line.kind === "add" ? "+" : line.kind === "del" ? "-" : " "}
+      </Span>
+      {runs() ? (
+        <For each={runs()}>
+          {(run) => (
+            <Span fg={C.text} bg={run.changed ? changed : undefined}>
+              {run.text}
+            </Span>
+          )}
+        </For>
+      ) : (
+        <Span fg={C.text}>{sliceText(line.text, props.left, props.width)}</Span>
+      )}
+    </text>
+  )
+}
+
+export function CommentView(props: { comment: Comment; selected: boolean }) {
+  const sent = props.comment.status === "sent"
+  const detached = props.comment.status === "detached"
+  const colour = detached ? C.error : sent ? C.reviewed : C.comment
+  return (
+    <text wrapMode="none" bg={props.selected ? C.selected : undefined}>
+      <Span fg={C.dim}>{"      "}</Span>
+      <Span fg={colour}>
+        {detached ? "✕ " : sent ? "✓ " : "● "}
+        {props.comment.note}
+        {detached ? "  (line gone)" : ""}
+      </Span>
+    </text>
+  )
+}
+
+export function pathSegments(path: string, indices: number[]): { text: string; hit: boolean }[] {
+  const hits = new Set(indices)
+  const out: { text: string; hit: boolean }[] = []
+  for (let index = 0; index < path.length; index++) {
+    const hit = hits.has(index)
+    const last = out[out.length - 1]
+    if (last && last.hit === hit) last.text += path[index]
+    else out.push({ text: path[index], hit })
+  }
+  return out
+}

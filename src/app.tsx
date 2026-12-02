@@ -3,10 +3,8 @@ import { TextAttributes } from "@opentui/core"
 import { useKeyboard, usePaste, useRenderer, useTerminalDimensions } from "@opentui/solid"
 import { createMemo, createSignal, For, onMount, Show } from "solid-js"
 import { watch } from "node:fs"
-import type { DiffFile, DiffLine, FileStatus, Side } from "./types"
+import type { DiffFile, DiffLine } from "./types"
 import { STATUS_MARK } from "./patch"
-import { changeRuns, type Run } from "./highlight"
-import { sliceRuns, sliceText } from "./text"
 import { rankFiles } from "./fuzzy"
 import { buildPrompt, makeComment, reanchor, type Comment } from "./comments"
 import { buildTree, type TreeRow } from "./tree"
@@ -14,57 +12,25 @@ import { applyNoiseFilter, applyPathFilter, applyReviewedFilter, compilePathFilt
 import { loadDiff, type DiffOptions } from "./git"
 import { listSessions, sendPrompt, sessionLabel, type Session } from "./opencode"
 import { saveState, type Persisted } from "./state"
-
-const C = {
-  text: "#e6edf3",
-  muted: "#8b949e",
-  dim: "#6e7681",
-  border: "#30363d",
-  add: "#3fb950",
-  addBg: "#0f2f1d",
-  addChangedBg: "#1f6f3f",
-  del: "#f85149",
-  delBg: "#3a1416",
-  delChangedBg: "#8b2a2f",
-  hunk: "#58a6ff",
-  hunkBg: "#101a26",
-  accent: "#d29922",
-  comment: "#e3b341",
-  selected: "#1f2a37",
-  error: "#f85149",
-  panel: "#0d1117",
-  reviewed: "#484f58",
-}
-
-const STATUS_COLOR: Record<FileStatus, string> = {
-  added: C.add,
-  deleted: C.del,
-  modified: C.accent,
-  renamed: C.hunk,
-  binary: C.comment,
-}
-
-/**
- * In @opentui/solid 0.3.1 a span reads colours from `style`, not from `fg`/`bg`
- * props, and its types omit both — so every coloured run goes through here.
- */
-const Span = (props: any) => {
-  const { fg, bg, attributes, style, children, ...rest } = props
-  return (
-    <span {...rest} style={{ fg, bg, attributes, ...style }}>
-      {children}
-    </span>
-  )
-}
-
-type TreeDir = Extract<TreeRow, { kind: "dir" }>
-type TreeFile = Extract<TreeRow, { kind: "file" }>
-type Row =
-  | { kind: "hunk"; header: string }
-  | { kind: "line"; line: DiffLine; runs: Run[] | null; comments: Comment[] }
-  | { kind: "comment"; comment: Comment }
-type LineRow = Extract<Row, { kind: "line" }>
-type CommentRow = Extract<Row, { kind: "comment" }>
+import { C, STATUS_COLOR } from "./ui/theme"
+import {
+  CommentView,
+  HunkView,
+  LineView,
+  Span,
+  TreeDirView,
+  TreeFileView,
+  type TreeFile,
+} from "./ui/components"
+import {
+  commentIndex,
+  maxLineWidth,
+  numberOf,
+  rowsForFile,
+  sideOf,
+  type LineRow,
+} from "./review/model"
+import { ComposerOverlay, FilterOverlay, GoToOverlay, PickerOverlay } from "./ui/overlays"
 
 export type AppProps = {
   repo: string
@@ -73,101 +39,6 @@ export type AppProps = {
   initialFiles: DiffFile[]
   initialNote: string
   state: Persisted | null
-}
-
-const sideOf = (line: DiffLine): Side => (line.kind === "del" ? "old" : "new")
-const numberOf = (line: DiffLine): number => (line.kind === "del" ? (line.oldNo ?? 0) : (line.newNo ?? 0))
-
-function TreeDirView(props: { row: TreeDir }) {
-  return (
-    <text wrapMode="none">
-      <Span fg={C.dim}>{"  ".repeat(props.row.depth)}</Span>
-      <Span fg={C.hunk}>{props.row.collapsed ? "▸ " : "▾ "}</Span>
-      <Span fg={C.text}>{props.row.name}/ </Span>
-      <Span fg={C.muted}>{props.row.files}</Span>
-      <Span fg={C.add}> +{props.row.additions}</Span>
-      <Span fg={C.del}> -{props.row.deletions}</Span>
-    </text>
-  )
-}
-
-function TreeFileView(props: { row: TreeFile; current: boolean; reviewed: boolean; comments: number }) {
-  const file = props.row.file
-  return (
-    <text wrapMode="none" bg={props.current ? C.selected : undefined}>
-      <Span fg={C.dim}>{"  ".repeat(props.row.depth)}</Span>
-      <Span fg={props.reviewed ? C.reviewed : STATUS_COLOR[file.status]}>{STATUS_MARK[file.status]}</Span>
-      <Span fg={props.reviewed ? C.reviewed : props.current ? C.text : C.muted}> {file.path.split("/").pop()}</Span>
-      <Span fg={props.reviewed ? C.reviewed : C.add}> +{file.additions}</Span>
-      <Span fg={props.reviewed ? C.reviewed : C.del}> -{file.deletions}</Span>
-      <Show when={props.comments > 0}>
-        <Span fg={C.comment}> ●{props.comments}</Span>
-      </Show>
-    </text>
-  )
-}
-
-function HunkView(props: { header: string }) {
-  return (
-    <text wrapMode="none" fg={C.hunk} bg={C.hunkBg}>
-      {props.header}
-    </text>
-  )
-}
-
-function LineView(props: { line: DiffLine; runs: Run[] | null; selected: boolean; left: number; width: number }) {
-  const line = props.line
-  const background = line.kind === "add" ? C.addBg : line.kind === "del" ? C.delBg : undefined
-  const changed = line.kind === "add" ? C.addChangedBg : C.delChangedBg
-  const runs = () => (props.runs ? sliceRuns(props.runs, props.left, props.width) : null)
-  return (
-    <text wrapMode="none" bg={props.selected ? C.selected : background}>
-      <Span fg={props.selected ? C.accent : C.dim}>{String(line.oldNo ?? "").padStart(4)}</Span>
-      <Span fg={C.dim}> </Span>
-      <Span fg={props.selected ? C.accent : C.muted}>{String(line.newNo ?? "").padStart(4)}</Span>
-      <Span fg={C.dim}> </Span>
-      <Span fg={line.kind === "add" ? C.add : line.kind === "del" ? C.del : C.muted}>
-        {line.kind === "add" ? "+" : line.kind === "del" ? "-" : " "}
-      </Span>
-      <Show when={runs()} fallback={<Span fg={C.text}>{sliceText(line.text, props.left, props.width)}</Span>}>
-        <For each={runs() ?? []}>
-          {(run) => (
-            <Span fg={C.text} bg={run.changed ? changed : undefined}>
-              {run.text}
-            </Span>
-          )}
-        </For>
-      </Show>
-    </text>
-  )
-}
-
-function CommentView(props: { comment: Comment; selected: boolean }) {
-  const sent = props.comment.status === "sent"
-  const detached = props.comment.status === "detached"
-  const colour = detached ? C.error : sent ? C.reviewed : C.comment
-  return (
-    <text wrapMode="none" bg={props.selected ? C.selected : undefined}>
-      <Span fg={C.dim}>{"      "}</Span>
-      <Span fg={colour}>
-        {detached ? "✕ " : sent ? "✓ " : "● "}
-        {props.comment.note}
-        {detached ? "  (line gone)" : ""}
-      </Span>
-    </text>
-  )
-}
-
-function pathSegments(path: string, indices: number[]): { text: string; hit: boolean }[] {
-  const hits = new Set(indices)
-  const out: { text: string; hit: boolean }[] = []
-  for (let index = 0; index < path.length; index++) {
-    const hit = hits.has(index)
-    const last = out[out.length - 1]
-    if (last && last.hit === hit) last.text += path[index]
-    else out.push({ text: path[index], hit })
-  }
-  return out
 }
 
 export function App(props: AppProps) {
@@ -228,47 +99,14 @@ export function App(props: AppProps) {
   )
   const tree = createMemo(() => buildTree(files(), collapsed()))
   const currentFile = createMemo(() => files().find((file) => file.path === currentPath()) ?? files()[0])
-  const maxLine = createMemo(() => {
-    const file = currentFile()
-    if (!file) return 0
-    let longest = 0
-    for (const hunk of file.hunks) for (const line of hunk.lines) longest = Math.max(longest, line.text.length)
-    return longest
-  })
-  const queued = createMemo(() => comments().filter((comment) => comment.status === "queued"))
-  const detached = createMemo(() => comments().filter((comment) => comment.status === "detached"))
+  const maxLine = createMemo(() => maxLineWidth(currentFile()))
 
-  const commentCount = (path: string) =>
-    comments().filter((comment) => comment.path === path && comment.status !== "sent").length
+  const index = createMemo(() => commentIndex(comments()))
+  const queued = () => index().queued
+  const detached = () => index().detached
+  const commentCount = (path: string) => index().count(path)
 
-  const rows = createMemo<Row[]>(() => {
-    const file = currentFile()
-    if (!file) return []
-    const byLine = new Map<string, Comment[]>()
-    for (const comment of comments()) {
-      if (comment.path !== file.path) continue
-      const key = `${comment.side}:${comment.line}`
-      byLine.set(key, [...(byLine.get(key) ?? []), comment])
-    }
-
-    const out: Row[] = []
-    for (const hunk of file.hunks) {
-      out.push({ kind: "hunk", header: hunk.header })
-      for (let i = 0; i < hunk.lines.length; i++) {
-        const line = hunk.lines[i]
-        let runs: Run[] | null = null
-        if (line.kind === "del" && hunk.lines[i + 1]?.kind === "add") {
-          runs = changeRuns(line.text, hunk.lines[i + 1].text)[0]
-        } else if (line.kind === "add" && hunk.lines[i - 1]?.kind === "del") {
-          runs = changeRuns(hunk.lines[i - 1].text, line.text)[1]
-        }
-        const attached = byLine.get(`${sideOf(line)}:${numberOf(line)}`) ?? []
-        out.push({ kind: "line", line, runs, comments: attached })
-        for (const comment of attached) out.push({ kind: "comment", comment })
-      }
-    }
-    return out
-  })
+  const rows = createMemo(() => rowsForFile(currentFile(), comments()))
 
   const persist = () => {
     const target = session()
@@ -802,7 +640,7 @@ export function App(props: AppProps) {
             {"   "}
             {files().length} files · {Math.min(cursor() + 1, rows().length)}/{rows().length} ·{" "}
             {queued().length} queued ·{" "}
-            {detached().length} detached · {comments().filter((comment) => comment.status === "sent").length} sent
+            {detached().length} detached · {index().sent.length} sent
             {watching() ? " · watch" : ""}
             {noise() ? " · noise hidden" : ""}
             {hideReviewed() ? " · reviewed hidden" : ""}
@@ -827,131 +665,43 @@ export function App(props: AppProps) {
       </box>
 
       <Show when={goTo()}>
-        <box
-          position="absolute"
-          bottom={3}
-          left={Math.floor(dimensions().width / 5)}
-          right={Math.floor(dimensions().width / 5)}
-          height={12}
-          border
-          borderStyle="single"
-          borderColor={C.accent}
-          backgroundColor={C.panel}
-          title={` go to file · ${goMatches().length} `}
-          flexDirection="column"
-        >
-          <text wrapMode="none">
-            <Span fg={C.accent}>{"> "}</Span>
-            <Span fg={C.text}>{goQuery()}</Span>
-            <Span fg={C.accent}>▌</Span>
-          </text>
-          <For each={shownGo().list}>
-            {(hit, index) => (
-              <text
-                wrapMode="none"
-                bg={shownGo().start + index() === goCursor() ? C.selected : undefined}
-              >
-                <Span fg={shownGo().start + index() === goCursor() ? C.accent : C.muted}>
-                  {shownGo().start + index() === goCursor() ? "▸ " : "  "}
-                </Span>
-                <For each={pathSegments(hit.path, hit.indices)}>
-                  {(segment) => <Span fg={segment.hit ? C.accent : C.text}>{segment.text}</Span>}
-                </For>
-              </text>
-            )}
-          </For>
-          <text wrapMode="none" fg={C.dim}>
-            ctrl+n/p move · enter open · esc close
-          </text>
-        </box>
+        <GoToOverlay
+          query={goQuery()}
+          matches={shownGo().list}
+          cursor={goCursor()}
+          start={shownGo().start}
+          width={dimensions().width}
+        />
       </Show>
 
       <Show when={filtering()}>
-        <box
-          position="absolute"
-          bottom={3}
-          left={treeWidth()}
-          right={1}
-          height={3}
-          border
-          borderStyle="single"
-          borderColor={filterInvalid() ? C.error : C.accent}
-          backgroundColor={C.panel}
-          title=" filter files by path regex "
-          flexDirection="column"
-        >
-          <text wrapMode="none">
-            <Span fg={C.accent}>{"/"}</Span>
-            <Span fg={C.text}>{filterDraft()}</Span>
-            <Span fg={C.accent}>▌</Span>
-            <Span fg={filterInvalid() ? C.error : C.dim}>
-              {filterInvalid() ? "  invalid regex" : `  ${files().length} match${files().length === 1 ? "" : "es"}`}
-            </Span>
-          </text>
-        </box>
+        <FilterOverlay
+          draft={filterDraft()}
+          invalid={filterInvalid()}
+          matches={files().length}
+          treeWidth={treeWidth()}
+        />
       </Show>
 
       <Show when={composer()}>
-        <box
-          position="absolute"
-          bottom={3}
-          left={treeWidth()}
-          right={1}
-          height={4}
-          border
-          borderStyle="single"
-          borderColor={C.accent}
-          backgroundColor={C.panel}
-          title={` comment ${currentFile()?.path}:${numberOf(composer()!.line)} `}
-          flexDirection="column"
-        >
-          <text wrapMode="none">
-            <Span fg={C.accent}>{"> "}</Span>
-            <Span fg={C.text}>{draft()}</Span>
-            <Span fg={C.accent}>▌</Span>
-          </text>
-          <text wrapMode="none" fg={C.dim}>
-            enter save · esc cancel · paste is literal
-          </text>
-        </box>
+        <ComposerOverlay
+          path={currentFile()?.path ?? ""}
+          line={numberOf(composer()!.line)}
+          draft={draft()}
+          treeWidth={treeWidth()}
+        />
       </Show>
 
       <Show when={picker()}>
-        <box
-          position="absolute"
-          bottom={3}
-          left={Math.floor(dimensions().width / 4)}
-          right={Math.floor(dimensions().width / 4)}
-          height={12}
-          border
-          borderStyle="single"
-          borderColor={C.accent}
-          backgroundColor={C.panel}
-          title={` opencode session · ${sessions().length} root${sessions().length === 1 ? "" : "s"} `}
-          flexDirection="column"
-        >
-          <Show when={!loadingSessions()} fallback={<text fg={C.muted}>loading sessions…</text>}>
-            <Show when={sessions().length > 0} fallback={<text fg={C.muted}>{error() || "no sessions in this repo"}</text>}>
-              <For each={shownSessions().list}>
-                {(item, index) => (
-                  <text
-                    wrapMode="none"
-                    bg={shownSessions().start + index() === pickCursor() ? C.selected : undefined}
-                  >
-                    <Span fg={shownSessions().start + index() === pickCursor() ? C.accent : C.text}>
-                      {shownSessions().start + index() === pickCursor() ? "▸ " : "  "}
-                      {sessionLabel(item)}
-                    </Span>
-                    <Span fg={C.dim}> {item.id}</Span>
-                  </text>
-                )}
-              </For>
-            </Show>
-          </Show>
-          <text wrapMode="none" fg={C.dim}>
-            j/k move · enter pick · esc close
-          </text>
-        </box>
+        <PickerOverlay
+          sessions={shownSessions().list}
+          cursor={pickCursor()}
+          start={shownSessions().start}
+          loading={loadingSessions()}
+          error={error()}
+          width={dimensions().width}
+          label={sessionLabel}
+        />
       </Show>
     </box>
   )

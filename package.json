@@ -9,7 +9,9 @@
   "scripts": {
     "dev": "bun run bin/gitreview.ts",
     "test": "bun test",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "bench": "bun run test/bench/bench.ts",
+    "verify": "./scripts/verify.sh"
   },
   "dependencies": {
     "@opentui/core": "0.3.1",
