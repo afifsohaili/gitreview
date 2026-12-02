@@ -50,6 +50,11 @@ expect "budget" "review budget is in the footer"
 screen | grep -qE "min left|done" || fail "the playlist finish estimate is missing"
 echo "ok: playlist finish estimate"
 
+send R
+expect "reloaded" "R reloads the diff through the stream"
+screen | grep -q "(fallback)" && fail "the streamed reload fell back to loadDiff"
+echo "ok: the reload used the stream, not the fallback"
+
 send X
 screen | grep -qE "without tests|has a test change" || fail "X does not report test gaps"
 echo "ok: X reports test gaps"
@@ -233,6 +238,44 @@ send h
 expect "history ·" "g h opens the file history overlay"
 expect "enter read the commit" "the history overlay lists its keys"
 send escape
+
+send O
+expect "outline on" "O opens the outline column"
+[ "$(screen | grep -o "outline" | wc -l | tr -d ' ')" -ge 2 ] || fail "the outline column has no title"
+echo "ok: the outline column is titled"
+send return
+expect "outline 1/" "enter jumps to the nearest hunk"
+send O
+expect "outline off" "O closes the outline column"
+
+herdr pane send-text "$pane" ":"
+sleep 0.4
+type_text "commits"
+send return
+expect "commits ·" ":commits opens the commit list"
+expect "enter reads the commit" "the commit overlay lists its keys"
+sleep 0.4
+send return
+expect "commit " "enter loads one commit as the review set"
+expect "esc back to the branch diff" "the commit view says how to leave"
+send escape
+expect "back to the branch diff" "esc returns to the branch diff"
+
+binary=$(git -C "$repo" diff --numstat "$base" 2>/dev/null | awk '$1 == "-" && $2 == "-" { print $3; exit }')
+if [ -n "$binary" ]; then
+  herdr pane send-text "$pane" ":"
+  sleep 0.4
+  type_text "filter ."
+  send return
+  herdr pane send-text "$pane" ":"
+  sleep 0.4
+  type_text "open $binary"
+  send return
+  screen | grep -qE "PNG|JPEG|GIF|WEBP|binary|B, |KB|MB" || fail "the binary header does not carry its metadata note"
+  echo "ok: the binary header carries its metadata note ($binary)"
+else
+  echo "skip: no binary file in $base..working tree, metadata note not shown"
+fi
 
 send q
 for _ in 1 2 3 4 5 6 7 8 9 10; do

@@ -5,14 +5,17 @@ import type { Row } from "../src/review/model"
 import type { Comment } from "../src/comments"
 import type { DiffFile, DiffLine, Hunk, LineKind } from "../src/types"
 import {
+  OUTLINE_COLUMN_WIDTH,
   OUTLINE_GLYPHS,
   OUTLINE_LIMIT,
+  OUTLINE_MIN_WIDTH,
   entriesWithComments,
   nearestEntry,
   outlineCells,
   outlineModel,
   outlineRows,
   outlineScale,
+  outlineVisible,
   type OutlineEntry,
 } from "../src/ui/outline-model"
 
@@ -351,6 +354,22 @@ describe("outline model", () => {
   test("an unknown active entry marks nothing", () => {
     expect(outlineModel({ ...props, activeIndex: 99 }).some((row) => row.active)).toBe(false)
     expect(outlineModel({ ...props, activeIndex: -1 }).some((row) => row.active)).toBe(false)
+  })
+})
+
+describe("outline visibility", () => {
+  test("is a ten-cell column that needs a hundred columns", () => {
+    expect(OUTLINE_COLUMN_WIDTH).toBe(10)
+    expect(OUTLINE_MIN_WIDTH).toBe(100)
+  })
+
+  test("hides below a hundred columns, in split view, and on a broken width", () => {
+    expect(outlineVisible(99, false)).toBe(false)
+    expect(outlineVisible(100, false)).toBe(true)
+    expect(outlineVisible(240, false)).toBe(true)
+    expect(outlineVisible(200, true)).toBe(false)
+    expect(outlineVisible(Number.NaN, false)).toBe(false)
+    expect(outlineVisible(Number.POSITIVE_INFINITY, false)).toBe(false)
   })
 })
 

@@ -1,4 +1,4 @@
-import { For } from "solid-js"
+import { For, Show } from "solid-js"
 import type { DiffLine } from "../types"
 import type { Comment } from "../comments"
 import type { Run } from "../highlight"
@@ -61,6 +61,14 @@ export function TreeDirView(props: { row: TreeDir }) {
   )
 }
 
+/** Metadata notes are one header line; keep them short enough for the tree row. */
+export function notePreview(note: string | undefined, limit = 80): string {
+  if (!note) return ""
+  const clean = note.replace(/\s+/g, " ").trim()
+  if (clean.length <= limit) return clean
+  return `${clean.slice(0, Math.max(0, limit - 1))}…`
+}
+
 export function TreeFileView(props: {
   row: TreeFile
   current: boolean
@@ -78,6 +86,9 @@ export function TreeFileView(props: {
       </Span>
       <Span fg={props.reviewed ? C.reviewed : C.add}> +{file.additions}</Span>
       <Span fg={props.reviewed ? C.reviewed : C.del}> -{file.deletions}</Span>
+      <Show when={file.meta?.note}>
+        <Span fg={C.muted}> {notePreview(file.meta?.note)}</Span>
+      </Show>
       {props.comments > 0 ? <Span fg={C.comment}> ●{props.comments}</Span> : null}
     </text>
   )
@@ -96,6 +107,7 @@ export function LineView(props: {
   runs: Run[] | null
   syntax?: Token[] | null
   blame?: string
+  movedTo?: number
   selected: boolean
   left: number
   width: number
@@ -113,6 +125,7 @@ export function LineView(props: {
       <Span fg={props.selected ? C.accent : C.dim}>{String(line.oldNo ?? "").padStart(4)}</Span>
       <Span fg={C.dim}> </Span>
       <Span fg={props.selected ? C.accent : C.muted}>{String(line.newNo ?? "").padStart(4)}</Span>
+      {props.movedTo !== undefined ? <Span fg={C.hunk}>{` ⇄${props.movedTo}`}</Span> : null}
       <Span fg={C.dim}> </Span>
       <Span fg={line.kind === "add" ? C.add : line.kind === "del" ? C.del : C.muted}>
         {line.kind === "add" ? G.added : line.kind === "del" ? G.removed : " "}

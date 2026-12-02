@@ -2,8 +2,20 @@ import { afterEach, describe, expect, it } from "bun:test"
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
-import { loadDiff, composeNote, mapPool, repoRoot, type BinarySource, type DiffOptions } from "../src/git"
+import {
+  diffArgs,
+  diffStream,
+  finishStreamedDiff,
+  loadDiff,
+  composeNote,
+  mapPool,
+  repoRoot,
+  type BinarySource,
+  type DiffOptions,
+  type DiffSpawn,
+} from "../src/git"
 import { binaryNote, describeBinary } from "../src/binary"
+import { chunkReader, streamDiff } from "../src/git-stream"
 
 const dirs: string[] = []
 
@@ -400,6 +412,112 @@ describe("composeNote", () => {
 
   it("returns an empty note when nothing happened", () => {
     expect(composeNote({})).toBe("")
+  })
+})
+
+const TINY_PATCH = [
+  "diff --git a/a.ts b/a.ts",
+  "index 1111111..2222222 100644",
+  "--- a/a.ts",
+  "+++ b/a.ts",
+  "@@ -1,1 +1,1 @@",
+  "-old",
+  "+new",
+  "",
+].join("\n")
+
+function streamOf(text: string): ReadableStream<Uint8Array> {
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode(text))
+      controller.close()
+    },
+  })
+}
+
+describe("diffArgs", () => {
+  it("builds the tracked diff argv the loader already uses", () => {
+    const opts = options("/repo", { base: "main", context: 5, pathspecs: ["src", "test"] })
+    expect(diffArgs(opts, "main")).toEqual([
+      "diff",
+      "-M",
+      "--src-prefix=a/",
+      "--dst-prefix=b/",
+      "--unified=5",
+      "main",
+      "--",
+      "src",
+      "test",
+    ])
+  })
+
+  it("adds --cached for a staged review and never a pathspec separator without paths", () => {
+    const staged = options("/repo", { base: "HEAD", staged: true })
+    expect(diffArgs(staged, "HEAD")).toEqual([
+      "diff",
+      "-M",
+      "--src-prefix=a/",
+      "--dst-prefix=b/",
+      "--unified=1",
+      "--cached",
+      "HEAD",
+    ])
+  })
+})
+
+describe("diffStream", () => {
+  it("spawns one git diff and returns the spawned stdout stream", () => {
+    const calls: { args: string[]; cwd: string }[] = []
+    const expected = streamOf("")
+    const spawn: DiffSpawn = (args, cwd) => {
+      calls.push({ args, cwd })
+      return expected
+    }
+    const opts = { ...options("/repo", { base: "main", context: 3, untracked: true }), spawn }
+    const stream = diffStream(opts)
+    expect(stream).toBe(expected)
+    expect(calls).toEqual([
+      {
+        args: ["diff", "-M", "--src-prefix=a/", "--dst-prefix=b/", "--unified=3", "main"],
+        cwd: "/repo",
+      },
+    ])
+  })
+
+  it("streams a patch that chunkReader and streamDiff turn into files", async () => {
+    const spawn: DiffSpawn = () => streamOf(TINY_PATCH)
+    const stream = diffStream({ ...options("/repo", { base: "main" }), spawn })
+    const result = await streamDiff({ read: chunkReader(stream, 7) })
+    expect(result.files).toHaveLength(1)
+    expect(result.files[0].path).toBe("a.ts")
+    expect(result.files[0].additions).toBe(1)
+    expect(result.files[0].deletions).toBe(1)
+  })
+
+  it("reads a real repository through the default spawner", async () => {
+    const dir = await repo()
+    await writeFile(path.join(dir, "a.ts"), "one\n")
+    await commit(dir, "first")
+    await writeFile(path.join(dir, "a.ts"), "two\n")
+    const result = await streamDiff({
+      read: chunkReader(diffStream(options(dir, { base: "HEAD" })), 16),
+    })
+    expect(result.files.map((file) => file.path)).toEqual(["a.ts"])
+    expect(result.files[0].additions).toBe(1)
+    expect(result.files[0].deletions).toBe(1)
+  })
+})
+
+describe("finishStreamedDiff", () => {
+  it("appends the untracked pass and reports it in the note", async () => {
+    const dir = await repo()
+    await writeFile(path.join(dir, "tracked.ts"), "one\n")
+    await commit(dir, "first")
+    await writeFile(path.join(dir, "new.ts"), "fresh\n")
+    const result = await finishStreamedDiff([], options(dir, { base: "HEAD", untracked: true }), "HEAD")
+    expect(result.files.map((file) => file.path)).toContain("new.ts")
+    expect(result.note).toBe("1 untracked")
+    expect(result.base).toBe("HEAD")
   })
 })
 

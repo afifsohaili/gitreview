@@ -21,7 +21,9 @@ import {
 } from "./comments"
 import { buildTree, type TreeRow } from "./tree"
 import { applyNoiseFilter, applyPathFilter, applyReviewedFilter, compilePathFilter } from "./filter"
-import { headSha, loadDiff, type DiffOptions } from "./git"
+import { diffStream, finishStreamedDiff, headSha, loadDiff, resolveDiffBase, type DiffOptions } from "./git"
+import { chunkReader, streamDiff } from "./git-stream"
+import { readCommitDiff, readCommits, type Commit } from "./commits"
 import { listSessions, sendPrompt, sessionLabel, type Session } from "./opencode"
 import { saveState, stateDir, type Persisted } from "./state"
 import { C, STATUS_COLOR, applyPalette, resolvePalette } from "./ui/theme"
@@ -43,8 +45,17 @@ import {
   Span,
   TreeDirView,
   TreeFileView,
+  notePreview,
   type TreeFile,
 } from "./ui/components"
+import { OutlinePanel } from "./ui/outline"
+import {
+  OUTLINE_COLUMN_WIDTH,
+  OUTLINE_MIN_WIDTH,
+  nearestEntry,
+  outlineRows,
+  outlineVisible,
+} from "./ui/outline-model"
 import { commentIndex, createRowCache, numberOf, sideOf, type LineRow } from "./review/model"
 import { rangeLoc, selectionRange, validateSelection, type SelectionFailure } from "./review/selection"
 import { budgetState, chunkPlan, elapsed, fileSize, inspectionRate, reviewSize } from "./review/budget"
@@ -183,6 +194,8 @@ export type AppProps = {
 }
 
 const EMPTY_SEEN: ReadonlySet<number> = new Set<number>()
+const RELOAD_CHUNK = 64 * 1024
+const RELOAD_BATCH = 16
 
 export function App(props: AppProps) {
   const renderer = useRenderer()
@@ -276,6 +289,18 @@ export function App(props: AppProps) {
     files: DiffFile[]
   } | null>(null)
   const [recording, setRecording] = createSignal<RecordingState | null>(null)
+  const [outlineOn, setOutlineOn] = createSignal(false)
+  const [commitsOpen, setCommitsOpen] = createSignal(false)
+  const [commitsLoading, setCommitsLoading] = createSignal(false)
+  const [commitList, setCommitList] = createSignal<Commit[]>([])
+  const [commitCursor, setCommitCursor] = createSignal(0)
+  const [commitView, setCommitView] = createSignal<{
+    sha: string
+    short: string
+    subject: string
+    from: string
+    files: DiffFile[]
+  } | null>(null)
 
   let watcher: ReturnType<typeof watch> | null = null
   let watchTimer: ReturnType<typeof setTimeout> | null = null
@@ -288,7 +313,8 @@ export function App(props: AppProps) {
 
   const view = () => Math.max(4, dimensions().height - 6)
   const treeWidth = () => Math.min(42, Math.max(26, Math.floor(dimensions().width * 0.3)))
-  const contentWidth = () => Math.max(10, dimensions().width - treeWidth() - 4 - 9)
+  const contentWidth = () =>
+    Math.max(10, dimensions().width - treeWidth() - 4 - 9 - (outlineShown() ? OUTLINE_COLUMN_WIDTH : 0))
   const half = () => Math.max(1, Math.floor(view() / 2))
   const takeCount = () => {
     const value = Math.max(1, count())
@@ -301,6 +327,8 @@ export function App(props: AppProps) {
   const files = createMemo(() => {
     const looking = historyDiff()
     if (looking) return looking.files
+    const commit = commitView()
+    if (commit) return commit.files
     return applyPathFilter(
       applyReviewedFilter(
         applyNoiseFilter(ignoreWhitespace() ? ignoreWhitespaceFilter(allFiles()) : allFiles(), noise()),
@@ -326,6 +354,31 @@ export function App(props: AppProps) {
   const commentCount = (path: string) => index().count(path)
 
   const rows = createMemo(() => rowCache.rowsForFile(currentFile(), comments()))
+  const moves = createMemo(() => rowCache.movedLineKeys(currentFile()))
+  const outlineEntries = createMemo(() => outlineRows(rows()))
+  const outlineShown = createMemo(() => outlineOn() && outlineVisible(dimensions().width, split()))
+  const outlineActive = createMemo(() => nearestEntry(outlineEntries(), cursor())?.index ?? -1)
+
+  const toggleOutline = () => {
+    if (outlineOn()) {
+      setOutlineOn(false)
+      return setStatus("outline off")
+    }
+    if (split()) return setStatus("outline needs the unified view — press ctrl+s first")
+    if (!outlineVisible(dimensions().width, false)) {
+      return setStatus(`outline needs ${OUTLINE_MIN_WIDTH} columns — widen the terminal`)
+    }
+    setOutlineOn(true)
+    return setStatus(`outline on · ${outlineEntries().length} hunk${outlineEntries().length === 1 ? "" : "s"}`)
+  }
+
+  const jumpOutline = () => {
+    const entry = nearestEntry(outlineEntries(), cursor())
+    if (!entry) return setStatus("no hunks to jump to in this file")
+    setCursor(entry.start)
+    setTop(Math.max(0, entry.start - 2))
+    return setStatus(`outline ${entry.index + 1}/${outlineEntries().length} · ${entry.header}`)
+  }
 
   const focusBlocks = createMemo(() => hunkBlocks(rows()))
   const focusIndexClamped = createMemo(() => {
@@ -585,6 +638,99 @@ export function App(props: AppProps) {
     setCurrentPath(commit.from)
     ensureSelection()
     setStatus("back to the branch review")
+  }
+
+  const closeCommits = () => {
+    setCommitsOpen(false)
+    setCommitsLoading(false)
+    setCommitCursor(0)
+  }
+
+  const openCommits = async () => {
+    setCommitsOpen(true)
+    setCommitsLoading(true)
+    setCommitList([])
+    setCommitCursor(0)
+    setError("")
+    setStatus(`reading ${props.base}..HEAD…`)
+    try {
+      const read = await readCommits({ cwd: props.repo, base: props.base })
+      if (!read.ok) {
+        closeCommits()
+        return setStatus(read.message)
+      }
+      setCommitList(read.commits)
+      setStatus(
+        read.commits.length === 0
+          ? `no commits between ${props.base} and HEAD`
+          : `${read.commits.length} commit${read.commits.length === 1 ? "" : "s"} · ${props.base}..HEAD`,
+      )
+    } catch (caught) {
+      closeCommits()
+      setError((caught as Error).message)
+    } finally {
+      setCommitsLoading(false)
+    }
+  }
+
+  const moveCommit = (delta: number) => {
+    const last = Math.max(0, commitList().length - 1)
+    setCommitCursor((index) => Math.min(last, Math.max(0, index + delta)))
+  }
+
+  const openCommit = async () => {
+    const commit = commitList()[commitCursor()]
+    if (!commit) return
+    setCommitsOpen(false)
+    setStatus(`reading ${commit.short}…`)
+    try {
+      const read = await readCommitDiff({ cwd: props.repo, sha: commit.sha })
+      if (!read.ok) {
+        setCommitsOpen(true)
+        return setStatus(read.message)
+      }
+      if (read.files.length === 0) {
+        setCommitsOpen(true)
+        return setStatus(`${commit.short} has no file changes`)
+      }
+      setCommitView({
+        sha: read.sha,
+        short: commit.short,
+        subject: commit.subject,
+        from: currentPath(),
+        files: read.files,
+      })
+      setCurrentPath(read.files[0].path)
+      setCursor(0)
+      setTop(0)
+      setLeft(0)
+      setSelecting(null)
+      setStatus(`commit ${commit.short} · ${read.files.length} files · esc back to the branch diff`)
+    } catch (caught) {
+      setCommitsOpen(true)
+      setError((caught as Error).message)
+    }
+  }
+
+  const leaveCommitView = async () => {
+    const view = commitView()
+    if (!view) return
+    setCommitView(null)
+    setCursor(0)
+    setTop(0)
+    setLeft(0)
+    setSelecting(null)
+    setCurrentPath(view.from)
+    try {
+      const next = await loadDiff(props.options)
+      setAllFiles(next.files)
+      setComments((list) => reanchor(list, next.files))
+      if (!next.files.some((file) => file.path === currentPath())) setCurrentPath(next.files[0]?.path ?? "")
+      setStatus(["back to the branch diff", next.note].filter(Boolean).join(" · "))
+      persist()
+    } catch (caught) {
+      setError((caught as Error).message)
+    }
   }
 
   const submitGithub = async () => {
@@ -857,6 +1003,10 @@ export function App(props: AppProps) {
     setPaletteOpen(false)
     setPaletteQuery("")
     setPaletteCursor(0)
+    if (input.trim() === "commits") {
+      void openCommits()
+      return
+    }
     const sequence = expandSequence(input)
     if (sequence.error && sequence.error.code !== "too-many") return setError(sequence.error.message)
     for (const part of sequence.parts) {
@@ -1242,7 +1392,12 @@ export function App(props: AppProps) {
       }),
     ])
     persist()
-    setStatus(`comment queued · ${draftSeverity()}/${draftCategory()}`)
+    const view = commitView()
+    setStatus(
+      view
+        ? `comment queued · ${draftSeverity()}/${draftCategory()} · commit ${view.short} · sends against ${props.base}`
+        : `comment queued · ${draftSeverity()}/${draftCategory()}`,
+    )
   }
 
   const sendComments = async (list: Comment[]) => {
@@ -1301,18 +1456,41 @@ export function App(props: AppProps) {
     }
   }
 
+  const applyReload = (next: DiffFile[], note: string, reason: string) => {
+    setAllFiles(next)
+    setComments((list) => reanchor(list, next))
+    setSelecting(null)
+    if (!next.some((file) => file.path === currentPath())) setCurrentPath(next[0]?.path ?? "")
+    clamp()
+    setStatus([reason, note].filter(Boolean).join(" · "))
+    persist()
+  }
+
   const reload = async (reason: string) => {
     try {
-      const { files: next, note } = await loadDiff(props.options)
-      setAllFiles(next)
-      setComments((list) => reanchor(list, next))
-      setSelecting(null)
-      if (!next.some((file) => file.path === currentPath())) setCurrentPath(next[0]?.path ?? "")
-      clamp()
-      setStatus([reason, note].filter(Boolean).join(" · "))
-      persist()
-    } catch (caught) {
-      setError((caught as Error).message)
+      const { base, head } = await resolveDiffBase(props.options)
+      if (!head) throw new Error("no commits to stream")
+      const collected: DiffFile[] = []
+      let painted = 0
+      const result = await streamDiff({
+        read: chunkReader(diffStream({ ...props.options, base }), RELOAD_CHUNK),
+        onFile: (batch) => {
+          collected.push(...batch)
+          if (collected.length - painted >= RELOAD_BATCH) {
+            painted = collected.length
+            setAllFiles([...collected])
+          }
+        },
+      })
+      const next = await finishStreamedDiff(result.files, props.options, base)
+      applyReload(next.files, next.note, reason)
+    } catch {
+      try {
+        const { files: next, note } = await loadDiff(props.options)
+        applyReload(next, note, `${reason} (fallback)`)
+      } catch (caught) {
+        setError((caught as Error).message)
+      }
     }
   }
 
@@ -1516,6 +1694,20 @@ export function App(props: AppProps) {
         if (name === "j" || name === "down") return moveHistory(1)
         if (name === "k" || name === "up") return moveHistory(-1)
         if (name === "return") return openHistoryCommit()
+        return
+      }
+
+      if (commitsOpen()) {
+        if (name === "escape" || name === "q") {
+          closeCommits()
+          return setStatus("commits closed")
+        }
+        if (name === "j" || name === "down") return moveCommit(1)
+        if (name === "k" || name === "up") return moveCommit(-1)
+        if (name === "return") {
+          void openCommit()
+          return
+        }
         return
       }
 
@@ -1747,6 +1939,10 @@ export function App(props: AppProps) {
       }
 
       if (name === "escape") {
+        if (commitView()) {
+          void leaveCommitView()
+          return
+        }
         if (historyDiff()) return leaveHistoryView()
         if (showBudget()) {
           setShowBudget(false)
@@ -1924,6 +2120,7 @@ export function App(props: AppProps) {
       if (name === "z") return setPending("z")
       if (name === "]" || name === "[") return setPending(name)
       if (name === "d") return setPending("d")
+      if (name === "return" && outlineShown()) return jumpOutline()
       if (name === "c" || name === "return") return openComposer()
       if (name === "s" || name === "S") {
         if (!upper) return void send()
@@ -1954,6 +2151,7 @@ export function App(props: AppProps) {
         void exportReview("markdown")
         return
       }
+      if (name === "o" && upper) return toggleOutline()
       if (name === "o") return void openPicker()
       if (name === "r" || name === "R") {
         if (upper) return void reload("reloaded")
@@ -2081,6 +2279,12 @@ export function App(props: AppProps) {
     return { list: historyCommits().slice(start, start + size), start }
   })
 
+  const shownCommits = createMemo(() => {
+    const size = 8
+    const start = Math.max(0, Math.min(commitCursor() - 3, Math.max(0, commitList().length - size)))
+    return { list: commitList().slice(start, start + size), start }
+  })
+
   return (
     <box flexDirection="column" width="100%" height="100%">
       <box
@@ -2118,6 +2322,9 @@ export function App(props: AppProps) {
         <box flexGrow={1} border borderStyle="single" borderColor={C.border} flexDirection="column">
           <text wrapMode="none" attributes={TextAttributes.BOLD}>
             <Span fg={C.text}>{currentFile()?.path ?? "no changes"}</Span>
+            <Show when={commitView()}>
+              <Span fg={C.hunk}> commit {commitView()!.short}</Span>
+            </Show>
             <Show when={currentFile()}>
               <Span fg={STATUS_COLOR[currentFile()!.status]}>
                 {"  "}
@@ -2125,6 +2332,9 @@ export function App(props: AppProps) {
               </Span>
               <Span fg={C.add}> +{currentFile()!.additions}</Span>
               <Span fg={C.del}> -{currentFile()!.deletions}</Span>
+              <Show when={currentFile()?.meta?.note}>
+                <Span fg={C.muted}> · {notePreview(currentFile()?.meta?.note)}</Span>
+              </Show>
               <Span fg={reviewed().has(currentFile()!.path) ? C.reviewed : C.muted}>
                 {reviewed().has(currentFile()!.path) ? "  reviewed" : ""}
               </Span>
@@ -2163,11 +2373,16 @@ export function App(props: AppProps) {
                       line={row.line}
                       runs={row.runs}
                       syntax={syntaxOn() ? highlight(row.line.text, language()) : null}
-                  blame={
-                    blameOn()
-                      ? blameCells().get(row.line.newNo ?? row.line.oldNo ?? 0)
-                      : undefined
-                  }
+                      movedTo={
+                        row.line.kind === "del"
+                          ? moves().deleted.get(row.line.oldNo ?? -1)
+                          : moves().added.get(row.line.newNo ?? -1)
+                      }
+                      blame={
+                        blameOn()
+                          ? blameCells().get(row.line.newNo ?? row.line.oldNo ?? 0)
+                          : undefined
+                      }
                       selected={bodyTop() + index() === cursor()}
                       left={left()}
                       width={contentWidth()}
@@ -2185,6 +2400,25 @@ export function App(props: AppProps) {
             />
           </Show>
         </box>
+
+        <Show when={outlineShown()}>
+          <box
+            width={OUTLINE_COLUMN_WIDTH}
+            border
+            borderStyle="single"
+            borderColor={C.border}
+            title="outline"
+            flexDirection="column"
+          >
+            <OutlinePanel
+              entries={outlineEntries()}
+              totalRows={rows().length}
+              height={view()}
+              activeIndex={outlineActive()}
+              width={OUTLINE_COLUMN_WIDTH - 2}
+            />
+          </box>
+        </Show>
       </box>
 
       <box height={3} flexDirection="column" paddingLeft={1}>
@@ -2396,6 +2630,51 @@ export function App(props: AppProps) {
           </Show>
           <text wrapMode="none" fg={C.dim}>
             j/k move · enter read the commit · esc back to the review
+          </text>
+        </box>
+      </Show>
+
+      <Show when={commitsOpen()}>
+        <box
+          position="absolute"
+          bottom={3}
+          left={Math.floor(dimensions().width / 5)}
+          right={Math.floor(dimensions().width / 5)}
+          height={13}
+          border
+          borderStyle="single"
+          borderColor={C.accent}
+          backgroundColor={C.panel}
+          title={` commits · ${commitList().length} `}
+          flexDirection="column"
+        >
+          <Show when={!commitsLoading()} fallback={<text fg={C.muted}>reading git log…</text>}>
+            <Show
+              when={commitList().length > 0}
+              fallback={<text fg={C.muted}>no commits between {props.base} and HEAD</text>}
+            >
+              <For each={shownCommits().list}>
+                {(commit, index) => (
+                  <text
+                    wrapMode="none"
+                    bg={shownCommits().start + index() === commitCursor() ? C.selected : undefined}
+                  >
+                    <Span fg={shownCommits().start + index() === commitCursor() ? C.accent : C.dim}>
+                      {shownCommits().start + index() === commitCursor() ? "▸ " : "  "}
+                    </Span>
+                    <Span fg={C.hunk}>{commit.short}</Span>
+                    <Span fg={shownCommits().start + index() === commitCursor() ? C.text : C.muted}>
+                      {" "}
+                      {commit.subject}
+                    </Span>
+                    <Span fg={C.dim}> {commit.author}</Span>
+                  </text>
+                )}
+              </For>
+            </Show>
+          </Show>
+          <text wrapMode="none" fg={C.dim}>
+            j/k move · enter reads the commit · esc back to the branch diff
           </text>
         </box>
       </Show>
