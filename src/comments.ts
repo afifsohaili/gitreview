@@ -21,6 +21,10 @@ export type Comment = {
   status: "queued" | "sent" | "detached"
   severity?: Severity
   category?: Category
+  /** Last line of a multi-line comment, inclusive. Absent for a single line. */
+  endLine?: number
+  /** Replacement text for a suggestion, printed as a fenced block. */
+  suggestion?: string
 }
 
 const QUOTE_LIMIT = 300
@@ -84,8 +88,10 @@ export function makeComment(input: {
   note: string
   severity?: Severity
   category?: Category
+  endLine?: number
+  suggestion?: string
 }): Comment {
-  return {
+  const comment: Comment = {
     id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`,
     path: input.path,
     side: input.side,
@@ -96,6 +102,10 @@ export function makeComment(input: {
     severity: input.severity ?? DEFAULT_SEVERITY,
     category: input.category ?? DEFAULT_CATEGORY,
   }
+  if (input.endLine !== undefined && input.endLine > input.line) comment.endLine = input.endLine
+  const suggestion = input.suggestion?.trimEnd()
+  if (suggestion) comment.suggestion = suggestion
+  return comment
 }
 
 /**
@@ -112,17 +122,28 @@ export function reanchor(comments: Comment[], files: DiffFile[]): Comment[] {
     if (!file) return { ...comment, status: "detached" as const }
 
     let best: { line: number; distance: number } | null = null
+    let low = Infinity
+    let high = -Infinity
     for (const hunk of file.hunks) {
       for (const line of hunk.lines) {
         const number = comment.side === "new" ? line.newNo : line.oldNo
-        if (number === null || line.text.trim() !== comment.quote) continue
+        if (number === null) continue
+        low = Math.min(low, number)
+        high = Math.max(high, number)
+        if (line.text.trim() !== comment.quote) continue
         const distance = Math.abs(number - comment.line)
         if (!best || distance < best.distance) best = { line: number, distance }
       }
     }
 
     if (!best) return { ...comment, status: "detached" as const }
-    return { ...comment, line: best.line, status: "queued" as const }
+    const moved: Comment = { ...comment, line: best.line, status: "queued" as const }
+    if (comment.endLine !== undefined) {
+      const shifted = comment.endLine + (best.line - comment.line)
+      const bounded = low === Infinity ? best.line : Math.max(low, Math.min(high, shifted))
+      moved.endLine = Math.max(best.line, bounded)
+    }
+    return moved
   })
 }
 
@@ -151,11 +172,18 @@ export function buildPrompt(comments: Comment[], opts: PromptOptions): string {
   for (const group of groups) {
     for (const comment of group.items) {
       number += 1
-      const where = `${comment.path}:${comment.line}`
+      const end = comment.endLine !== undefined && comment.endLine > comment.line ? `-${comment.endLine}` : ""
+      const where = `${comment.path}:${comment.line}${end}`
       const side = comment.side === "old" ? " (old side)" : ""
       lines.push(`${number}. [${group.severity}/${categoryOf(comment)}] ${where}${side}`)
       if (comment.quote) lines.push(`   > ${comment.quote}`)
-      lines.push(`   ${comment.note}`)
+      const note = comment.note.trim()
+      if (note) lines.push(`   ${note}`)
+      if (comment.suggestion) {
+        lines.push("   ```suggestion")
+        for (const replacement of comment.suggestion.split("\n")) lines.push(`   ${replacement}`.trimEnd())
+        lines.push("   ```")
+      }
       lines.push("")
     }
   }

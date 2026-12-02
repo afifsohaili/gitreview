@@ -202,7 +202,131 @@ describe("reanchor", () => {
   })
 })
 
+describe("range and suggestion fields", () => {
+  it("keeps endLine and suggestion from makeComment", () => {
+    const made = makeComment({
+      path: "src/a.ts",
+      side: "new",
+      line: 2,
+      endLine: 4,
+      quote: "new value",
+      note: "tighten",
+      suggestion: "const value = 1",
+    })
+    expect(made.endLine).toBe(4)
+    expect(made.suggestion).toBe("const value = 1")
+  })
+
+  it("drops an endLine that does not extend past the start line", () => {
+    const made = makeComment({ path: "src/a.ts", side: "new", line: 2, endLine: 2, quote: "x", note: "n" })
+    expect(made.endLine).toBeUndefined()
+  })
+
+  it("drops a whitespace-only suggestion", () => {
+    const made = makeComment({ path: "src/a.ts", side: "new", line: 2, quote: "x", note: "n", suggestion: "   \n" })
+    expect(made.suggestion).toBeUndefined()
+  })
+
+  it("loads a comment saved before ranges unchanged", () => {
+    const old = comment()
+    expect(old.endLine).toBeUndefined()
+    expect(old.suggestion).toBeUndefined()
+    expect(reanchor([old], [file])).toEqual([old])
+  })
+})
+
+describe("reanchor of a range comment", () => {
+  it("shifts endLine by the same delta as the start line", () => {
+    const shifted = parsePatch(`diff --git a/src/a.ts b/src/a.ts
+--- a/src/a.ts
++++ b/src/a.ts
+@@ -1,3 +1,4 @@
++// new header
+  keep
+  new value
+  tail
+`)
+    const [moved] = reanchor([comment({ line: 2, endLine: 3 })], shifted)
+    expect(moved.line).toBe(3)
+    expect(moved.endLine).toBe(4)
+  })
+
+  it("clamps endLine to the last line on its side", () => {
+    const shifted = parsePatch(`diff --git a/src/a.ts b/src/a.ts
+--- a/src/a.ts
++++ b/src/a.ts
+@@ -1,3 +1,4 @@
++// new header
+  keep
+  new value
+  tail
+`)
+    const [moved] = reanchor([comment({ line: 2, endLine: 10 })], shifted)
+    expect(moved.line).toBe(3)
+    expect(moved.endLine).toBe(4)
+  })
+
+  it("keeps the suggestion when the line moves", () => {
+    const shifted = parsePatch(`diff --git a/src/a.ts b/src/a.ts
+--- a/src/a.ts
++++ b/src/a.ts
+@@ -1,3 +1,4 @@
++// new header
+  keep
+  new value
+  tail
+`)
+    const [moved] = reanchor([comment({ suggestion: "const value = 1" })], shifted)
+    expect(moved.suggestion).toBe("const value = 1")
+  })
+})
+
 describe("buildPrompt", () => {
+  it("prints a range as path:start-end with one side suffix", () => {
+    const prompt = buildPrompt(
+      [comment({ side: "old", line: 2, endLine: 4, quote: "old value", note: "rewrite this" })],
+      { base: "HEAD", fileCount: 1 },
+    )
+    expect(prompt).toBe(`Review vs HEAD — 1 file. Comments below.
+
+1. [minor/question] src/a.ts:2-4 (old side)
+   > old value
+   rewrite this
+`)
+  })
+
+  it("prints a suggestion as a fenced block after the note", () => {
+    const prompt = buildPrompt(
+      [comment({ note: "use a constant", suggestion: "const value = 1\nconst next = 2" })],
+      { base: "HEAD", fileCount: 1 },
+    )
+    expect(prompt).toBe(`Review vs HEAD — 1 file. Comments below.
+
+1. [minor/question] src/a.ts:2
+   > new value
+   use a constant
+   \`\`\`suggestion
+   const value = 1
+   const next = 2
+   \`\`\`
+`)
+  })
+
+  it("prints a suggestion-only comment without an empty note line", () => {
+    const prompt = buildPrompt([comment({ note: "", suggestion: "const value = 1" })], {
+      base: "HEAD",
+      fileCount: 1,
+    })
+    expect(prompt).toBe(`Review vs HEAD — 1 file. Comments below.
+
+1. [minor/question] src/a.ts:2
+   > new value
+   \`\`\`suggestion
+   const value = 1
+   \`\`\`
+`)
+  })
+
   it("numbers comments, names file:line, quotes the line, leaves sent ones out", () => {
     const prompt = buildPrompt(
       [comment(), comment({ id: "c2", side: "old", line: 2, quote: "old value", note: "why remove?" }), comment({ id: "c3", status: "sent", note: "already said" })],
