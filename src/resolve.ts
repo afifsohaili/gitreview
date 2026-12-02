@@ -1,4 +1,6 @@
 import { posix } from "node:path"
+import fs from "node:fs"
+import type { FoldedRow } from "./review/model"
 import type { DiffFile } from "./types"
 
 export type ImportKind = "import" | "require" | "dynamic" | "from" | "go" | "use"
@@ -30,6 +32,16 @@ export type EditorRequest = { editor: string; path: string; line: number; column
 export type OpenInEditorResult =
   | { ok: true; command: EditorCommand }
   | { ok: false; code: "invalid-path" | "invalid-line" | "failed"; message: string }
+
+export type EditorSource = "GITREVIEW_EDITOR" | "VISUAL" | "EDITOR" | "fallback"
+
+export type EditorChoice =
+  | { ok: true; editor: string; source: EditorSource }
+  | { ok: false; code: "empty-editor"; message: string }
+
+export type EditorTarget = { path: string; line: number }
+
+const EDITOR_VARIABLES = ["GITREVIEW_EDITOR", "VISUAL", "EDITOR"] as const
 
 export const IMPORT_LINK_LIMIT = 500
 
@@ -246,6 +258,41 @@ function location(path: string, line: number, column?: number): string {
   return column === undefined ? `${path}:${line}` : `${path}:${line}:${column}`
 }
 
+/**
+ * Picks the editor in precedence order. An empty value is rejected rather than
+ * skipped: `GITREVIEW_EDITOR=` means the user cleared it on purpose, and
+ * silently opening `vi` over it hides the mistake.
+ */
+export function editorFromEnv(env: Record<string, string | undefined>): EditorChoice {
+  for (const name of EDITOR_VARIABLES) {
+    const raw = env[name]
+    if (raw === undefined) continue
+    const editor = raw.trim()
+    if (editor === "") {
+      return {
+        ok: false,
+        code: "empty-editor",
+        message: `editorFromEnv: ${name} is empty; set an editor command or unset ${name}`,
+      }
+    }
+    return { ok: true, editor, source: name }
+  }
+  return { ok: true, editor: "vi", source: "fallback" }
+}
+
+/**
+ * The line a row can be opened at, on the new side. A deleted line has no file
+ * line to land on, and a fold row stands for lines that are not painted.
+ */
+export function editorTarget(
+  file: Pick<DiffFile, "path"> | undefined,
+  row: FoldedRow | undefined,
+): EditorTarget | null {
+  if (!file || !row || row.kind !== "line") return null
+  if (row.line.newNo === null) return null
+  return { path: file.path, line: row.line.newNo }
+}
+
 export function editorCommand(request: EditorRequest): EditorCommand {
   const tokens = request.editor.trim().split(/\s+/).filter((token) => token !== "")
   const file = tokens[0] ?? process.env.VISUAL ?? process.env.EDITOR ?? "vi"
@@ -262,8 +309,13 @@ export function editorCommand(request: EditorRequest): EditorCommand {
   return { file, args: [request.path] }
 }
 
+function resolveExecutable(file: string): string | null {
+  if (file.includes("/")) return fs.existsSync(file) ? file : null
+  return Bun.which(file, { PATH: process.env.PATH })
+}
+
 async function spawnEditor(command: EditorCommand): Promise<EditorRunResult> {
-  const executable = Bun.which(command.file, { PATH: process.env.PATH })
+  const executable = resolveExecutable(command.file)
   if (executable === null) {
     return { code: 127, stderr: `${command.file} is not installed or not on PATH` }
   }
@@ -276,6 +328,30 @@ async function spawnEditor(command: EditorCommand): Promise<EditorRunResult> {
     })
     proc.unref()
     return { code: 0, stderr: "" }
+  } catch (error) {
+    return { code: 1, stderr: error instanceof Error ? error.message : String(error) }
+  }
+}
+
+/**
+ * Hands the terminal to the editor and waits for it to exit. The TUI must be
+ * suspended first: two programs writing to the same tty at once corrupt the
+ * frame, and stdin raw mode must be off before the editor reads keys.
+ */
+export async function spawnInheritedEditor(command: EditorCommand): Promise<EditorRunResult> {
+  const executable = resolveExecutable(command.file)
+  if (executable === null) {
+    return { code: 127, stderr: `${command.file} is not installed or not on PATH` }
+  }
+
+  try {
+    const proc = Bun.spawn([executable, ...command.args], {
+      stdin: "inherit",
+      stdout: "inherit",
+      stderr: "inherit",
+    })
+    const code = await proc.exited
+    return { code, stderr: "" }
   } catch (error) {
     return { code: 1, stderr: error instanceof Error ? error.message : String(error) }
   }

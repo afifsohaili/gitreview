@@ -103,7 +103,7 @@ import {
 import { formatBytes, formatRatio, memoryReport } from "./review/memory"
 import { blameCacheKey, blameGutter, blameRange, readBlameCache, writeBlameCache } from "./blame"
 import { openTicket, parseTicketConfig, ticketLine, ticketsFromContext, ticketUrls } from "./tickets"
-import { parseImports, resolveSpecifier } from "./resolve"
+import { parseImports, resolveSpecifier, editorFromEnv, editorTarget, openInEditor, spawnInheritedEditor } from "./resolve"
 import { ignoreWhitespaceFilter, parseWhitespaceMode, type WhitespaceMode } from "./whitespace"
 import { safePrompt, safeQuote } from "./safety"
 import { formatAge, historySummary, readFileHistory, type FileCommit } from "./history"
@@ -1620,6 +1620,44 @@ export function App(props: AppProps) {
     }
   }
 
+  /**
+   * Hands the tty to an external editor. The renderer owns the alt screen, so
+   * it must be suspended before the spawn and resumed after, even when the
+   * editor throws.
+   */
+  const withTerminalHandedOff = async <T,>(work: () => Promise<T>): Promise<T> => {
+    renderer.suspend()
+    try {
+      return await work()
+    } finally {
+      renderer.resume()
+    }
+  }
+
+  const openCurrentLine = async () => {
+    const target = editorTarget(currentFile(), rows()[cursor()])
+    if (!target) return setStatus("nothing to open on this line")
+    const choice = editorFromEnv(process.env)
+    if (!choice.ok) return setStatus(choice.message)
+    const host = detectMultiplexer(process.env)
+    const name = path.basename(choice.editor.split(/\s+/)[0] ?? "")
+    if ((host.tmux && name === "tmux") || (host.screen && name === "screen")) {
+      return setStatus(`${name} is this TUI's multiplexer; open a pane instead`)
+    }
+
+    const result = await withTerminalHandedOff(() =>
+      openInEditor({
+        editor: choice.editor,
+        path: path.resolve(props.repo, target.path),
+        line: target.line,
+        run: spawnInheritedEditor,
+      }),
+    )
+    if (!result.ok) return setStatus(result.message)
+    await reload("edited")
+    return setStatus("editor exited")
+  }
+
   const toggleWatch = () => {
     if (watching()) {
       watcher?.close()
@@ -2204,6 +2242,7 @@ export function App(props: AppProps) {
           }
           return setStatus(imports.length > 0 ? `no diff match for ${imports[0].specifier}` : "no import on this line")
         }
+        if (name === "e" && !upper) return void openCurrentLine()
         if (name === "t") {
           const url = ticketUrls(tickets(), ticketConfig())[0]
           if (!url) return setStatus("no ticket configured for this branch")
