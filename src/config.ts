@@ -18,6 +18,7 @@ export type ConfigFile = {
   theme?: Theme
   keymap?: Record<string, string[]>
   counts?: boolean
+  tickets?: unknown
 }
 
 export type ResolvedConfig = {
@@ -32,6 +33,7 @@ export type ResolvedConfig = {
   theme: Theme
   keymap: Keymap
   counts: boolean
+  tickets?: unknown
 }
 
 /** The slice of parsed argv that can override a config file. */
@@ -245,5 +247,6 @@ export function resolveConfig(cli: CliOverrides, file: ConfigFile): ResolvedConf
     theme: cli.theme ?? file.theme ?? DEFAULT_CONFIG.theme,
     keymap: resolveKeymap(file),
     counts: file.counts ?? DEFAULT_CONFIG.counts,
+    ...(file.tickets !== undefined ? { tickets: file.tickets } : {}),
   }
 }

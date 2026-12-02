@@ -200,6 +200,8 @@ App owner: 47.
 | 6 | `87f9872` streaming, `0b93c7f` comment ops, `3fb4a31` jumps, `132e6e6` memory, `6fbf856` focus, integration | 804 → 986 | focus seen set is in memory; marks persist in state; comment merge/apply and the memory report live in the palette; streaming parser is merged but `reload` still uses `loadDiff`; memory report counts parsed files only (`rowBytes` 0) |
 | 7 | `a8d8c7e` cache, `8b1f70c` submodule, `3791645` binary, `6ff54b2` indexer, `171a2b9` macros, integration | 986 → 1172 | initial load reads/writes the disk cache (second launch shows `cache`); macros persist in state; indexer, binary description, submodule range and streaming parser are merged and tested but not yet surfaced in the UI |
 | 8 | `da9cf00` bulk, `06a93fc` outline, `fdcecd7` quickfix, `7fc4a47` commands, `be6e143` blame, integration | 1172 → 1328 | command mode takes args/history/sequences; quickfix on `ctrl+q`; blame on `B`; space selects a file and the palette acts on the selection; outline model is merged but not surfaced |
+| 9 | `b004af7` tickets, `9556a0c` whitespace, `3ca3c73` commits, `88885fb` resolve, `aa8df40` history, integration | 1328 → 1555 | `g h` history overlay (agent-wired); `g d` follows an import; `g t` opens a ticket; `:ignore-whitespace` filters reindents; commit-by-commit and whitespace marks are merged but not surfaced; `g e` editor handoff not wired |
+
 
 
 

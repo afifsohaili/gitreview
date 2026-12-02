@@ -54,6 +54,14 @@ export async function mapPool<T, R>(
   return results
 }
 
+export async function currentBranch(cwd: string): Promise<string> {
+  try {
+    return (await run(["branch", "--show-current"], cwd)).trim()
+  } catch {
+    return ""
+  }
+}
+
 export async function headSha(cwd: string): Promise<string | null> {
   try {
     return (await run(["rev-parse", "HEAD"], cwd)).trim()

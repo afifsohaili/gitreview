@@ -78,6 +78,9 @@ import {
 } from "./review/comment-ops"
 import { formatBytes, formatRatio, memoryReport } from "./review/memory"
 import { blameCacheKey, blameGutter, blameRange, readBlameCache, writeBlameCache } from "./blame"
+import { openTicket, parseTicketConfig, ticketLine, ticketsFromContext, ticketUrls } from "./tickets"
+import { parseImports, resolveSpecifier } from "./resolve"
+import { ignoreWhitespaceFilter } from "./whitespace"
 import { formatAge, historySummary, readFileHistory, type FileCommit } from "./history"
 import {
   back as jumpBack,
@@ -172,6 +175,8 @@ export type AppProps = {
   theme?: "dark" | "light"
   pr?: string
   prEvent?: "COMMENT" | "APPROVE" | "REQUEST_CHANGES"
+  branch?: string
+  tickets?: unknown
 }
 
 const EMPTY_SEEN: ReadonlySet<number> = new Set<number>()
@@ -255,6 +260,7 @@ export function App(props: AppProps) {
   const [quickfixCursor, setQuickfixCursor] = createSignal(0)
   const [blameOn, setBlameOn] = createSignal(false)
   const [blameCells, setBlameCells] = createSignal<Map<number, string>>(new Map())
+  const [ignoreWhitespace, setIgnoreWhitespace] = createSignal(false)
   const [historyOpen, setHistoryOpen] = createSignal(false)
   const [historyLoading, setHistoryLoading] = createSignal(false)
   const [historyCommits, setHistoryCommits] = createSignal<FileCommit[]>([])
@@ -293,7 +299,11 @@ export function App(props: AppProps) {
     const looking = historyDiff()
     if (looking) return looking.files
     return applyPathFilter(
-      applyReviewedFilter(applyNoiseFilter(allFiles(), noise()), reviewed(), hideReviewed()),
+      applyReviewedFilter(
+        applyNoiseFilter(ignoreWhitespace() ? ignoreWhitespaceFilter(allFiles()) : allFiles(), noise()),
+        reviewed(),
+        hideReviewed(),
+      ),
       filterSource(),
     )
   })
@@ -419,6 +429,10 @@ export function App(props: AppProps) {
     describeProgress(playlistState(), estimateMinutes(playlistState().remainingLoc)),
   )
   const gaps = createMemo(() => testGaps(allFiles()))
+  const ticketConfig = createMemo(() => parseTicketConfig(props.tickets ?? {}))
+  const tickets = createMemo(() =>
+    ticketsFromContext({ branch: props.branch ?? "", commits: [], body: "" }),
+  )
   const quickfixItems = createMemo(() =>
     buildQuickfix({ comments: comments(), gaps: gaps(), marks: marks(), files: allFiles() }),
   )
@@ -672,6 +686,9 @@ export function App(props: AppProps) {
       case "risk-sort":
         setRiskSort((value) => !value)
         return setStatus(riskSort() ? "tree sorted by risk" : "tree sorted by path")
+      case "ignore-whitespace":
+        setIgnoreWhitespace((value) => !value)
+        return setStatus(ignoreWhitespace() ? "whitespace ignored" : "whitespace shown")
       case "quickfix":
         setQuickfixOpen(true)
         setQuickfixCursor(0)
@@ -1730,6 +1747,26 @@ export function App(props: AppProps) {
       if (pending() === "g") {
         setPending("")
         if (name === "h" && !upper) return void openHistory()
+        if (name === "d") {
+          const line = currentLine()
+          const imports = parseImports(line?.text ?? "")
+          for (const imported of imports) {
+            const hit = resolveSpecifier(imported.specifier, currentPath(), allFiles().map((file) => file.path))
+            if (!hit) continue
+            setPathFilter("")
+            setHideReviewed(false)
+            setNoise(false)
+            selectFile(hit.path)
+            return setStatus(`${imported.specifier} → ${hit.path}`)
+          }
+          return setStatus(imports.length > 0 ? `no diff match for ${imports[0].specifier}` : "no import on this line")
+        }
+        if (name === "t") {
+          const url = ticketUrls(tickets(), ticketConfig())[0]
+          if (!url) return setStatus("no ticket configured for this branch")
+          void openTicket(url).then((opened) => setStatus(opened ? `opened ${url}` : `cannot open ${url}`))
+          return
+        }
         if (name === "g" && !upper) return move(-rows().length)
         return
       }
@@ -2082,6 +2119,9 @@ export function App(props: AppProps) {
               <Span fg={C.muted}> {riskLabel(currentRisk().score)} risk</Span>
               <Show when={currentNote()}>
                 <Span fg={C.comment}> · {currentNote().slice(0, 60)}</Span>
+              </Show>
+              <Show when={ticketLine(tickets(), ticketConfig())}>
+                <Span fg={C.hunk}> · {ticketLine(tickets(), ticketConfig())}</Span>
               </Show>
             </Show>
           </text>

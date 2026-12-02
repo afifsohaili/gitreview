@@ -3,7 +3,7 @@ import { render } from "@opentui/solid"
 import { App } from "./app"
 import { formatJson, formatStat, formatVersion, HELP, parseArgs, readVersion } from "./cli"
 import { ConfigError, loadConfig, resolveConfig, type ResolvedConfig } from "./config"
-import { headMtimeMs, headSha, loadDiff, repoRoot, resolveBase, type DiffOptions } from "./git"
+import { currentBranch, headMtimeMs, headSha, loadDiff, repoRoot, resolveBase, type DiffOptions } from "./git"
 import { cacheKey, pruneCache, readCache, writeCache } from "./cache"
 import { limitFiles } from "./diff"
 import { prDiff, prInfo } from "./github"
@@ -124,6 +124,8 @@ async function run(argv: string[]): Promise<number> {
     theme: config.theme,
     pr: cli.pr,
     prEvent: cli.prEvent,
+    branch: await currentBranch(repo),
+    tickets: config.tickets,
   }
 
   await render(() => <App {...props} />, { exitOnCtrlC: false, openConsoleOnError: false })
