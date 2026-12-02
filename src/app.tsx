@@ -531,6 +531,12 @@ export function App(props: AppProps) {
         if (name === "d") return deleteComment()
         return
       }
+      if (pending() === "]" || pending() === "[") {
+        const forward = pending() === "]"
+        setPending("")
+        if (name === "f" || name === "F") return moveFile(forward ? 1 : -1)
+        return
+      }
       if (pending() === "z") {
         setPending("")
         if (name === "o") return foldDir("open")
@@ -539,6 +545,8 @@ export function App(props: AppProps) {
         return
       }
 
+      if (key.ctrl && (name === "n" || name === "j")) return moveFile(1)
+      if (key.ctrl && (name === "p" || name === "k")) return moveFile(-1)
       if (key.ctrl && (name === "f" || name === "d")) return move(half())
       if (key.ctrl && (name === "b" || name === "u")) return move(-half())
       if (key.ctrl && name === "e") return setTop((value) => Math.min(Math.max(0, rows().length - view()), value + 1))
@@ -560,6 +568,7 @@ export function App(props: AppProps) {
       if (name === "l" || name === "right") return scrollLeft(4)
       if (name === "0") return scrollLeft(-Infinity)
       if (name === "z") return setPending("z")
+      if (name === "]" || name === "[") return setPending(name)
       if (name === "d") return setPending("d")
       if (name === "c" || name === "return") return openComposer()
       if (name === "s" || name === "S") {
@@ -709,7 +718,7 @@ export function App(props: AppProps) {
           when={error()}
           fallback={
             <text wrapMode="none" fg={C.dim}>
-              j/k · ctrl+f/b · h/l · gg/G · / filter · c comment · dd · s send · o session · r · zo/zc · f · v · q
+              j/k · ctrl+j/k file · ctrl+f/b · h/l · gg/G · / filter · c · dd · s send · o · r · zo/zc · f · v · q
             </text>
           }
         >

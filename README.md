@@ -44,6 +44,9 @@ Vim-shaped, because a review is read with the hands already on `j`/`k`.
 | `gg` / `G` | first / last row |
 | `h` `l` / arrows | scroll the code 4 columns left / right |
 | `0` | back to column 1 |
+| `ctrl+j` `ctrl+k` | next / previous file |
+| `]f` `[f` | next / previous file (vim bracket prefix) |
+| `ctrl+n` `ctrl+p` | next / previous file |
 | `J` `K` | next / previous file |
 | `zo` `zc` `za` | open / close / toggle the current file's directory |
 | `/` | filter the file list by a path regex (`.*test.*`, `^src/`, `lib/`); enter applies, esc reverts, an empty pattern clears |
@@ -57,6 +60,10 @@ Vim-shaped, because a review is read with the hands already on `j`/`k`.
 | `R` | re-read the diff |
 | `w` | watch the repo and re-read after edits |
 | `q` | save and quit |
+
+`ctrl+j` needs a terminal that reports ctrl+letter distinctly (the kitty keyboard
+protocol); where the terminal folds `ctrl+j` into Enter it opens the comment box
+instead, so `]f` and `ctrl+n` are the safe alternatives.
 
 The path filter matches the whole path, directory included, case-insensitively.
 It applies as you type (the prompt shows the match count), refuses a pattern that
