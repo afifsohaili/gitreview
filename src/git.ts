@@ -1,3 +1,5 @@
+import fs from "node:fs/promises"
+import path from "node:path"
 import { parsePatch } from "./patch"
 import type { DiffFile } from "./types"
 
@@ -7,18 +9,49 @@ export type DiffOptions = {
   context: number
   pathspecs: string[]
   untracked: boolean
+  staged?: boolean
+  mergeBase?: boolean
+  since?: string
 }
 
 export type GitResult = { files: DiffFile[]; note: string }
 
+const UNTRACKED_LIMIT = 300
+const UNTRACKED_CONCURRENCY = 8
+const MAX_UNTRACKED_BYTES = 1024 * 1024
+
+function firstLine(text: string): string {
+  return text.trim().split("\n")[0] ?? ""
+}
+
 async function run(args: string[], cwd: string, ok: number[] = [0]): Promise<string> {
   const proc = Bun.spawn(["git", ...args], { cwd, stdout: "pipe", stderr: "pipe" })
-  const [out, err] = await Promise.all([new Response(proc.stdout).text(),new Response(proc.stderr).text()])
+  const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()])
   const code = await proc.exited
   if (!ok.includes(code)) {
-    throw new Error(`git ${args.join(" ")} failed (${code}): ${err.trim() || out.trim()}`)
+    const detail = firstLine(err) || firstLine(out) || "no stderr"
+    throw new Error(`git ${args.join(" ")} failed (exit ${code}): ${detail}`)
   }
   return out
+}
+
+/** Run `fn` over every item with at most `limit` promises in flight, results in input order. */
+export async function mapPool<T, R>(
+  items: T[],
+  limit: number,
+  fn: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length)
+  const width = Math.max(1, Math.min(limit, items.length))
+  let next = 0
+  const worker = async (): Promise<void> => {
+    while (next < items.length) {
+      const index = next++
+      results[index] = await fn(items[index], index)
+    }
+  }
+  await Promise.all(Array.from({ length: width }, () => worker()))
+  return results
 }
 
 export async function repoRoot(cwd: string): Promise<string> {
@@ -52,6 +85,55 @@ async function untrackedFiles(cwd: string, pathspecs: string[]): Promise<string[
 }
 
 /**
+ * `git diff` has no `--since` of its own, so a since review starts at the last
+ * commit before the date. Falls back to HEAD when no commit is that old.
+ */
+async function baseBefore(cwd: string, since: string): Promise<string> {
+  try {
+    return (await run(["rev-list", "-1", `--before=${since}`, "HEAD"], cwd)).trim()
+  } catch {
+    return ""
+  }
+}
+
+async function mergeBaseOf(cwd: string, base: string): Promise<string> {
+  try {
+    return (await run(["merge-base", base, "HEAD"], cwd)).trim()
+  } catch {
+    return ""
+  }
+}
+
+type UntrackedLoad = { files: DiffFile[]; skipped: boolean }
+
+/**
+ * One `git diff --no-index` per untracked file, eight at a time. A 300-file
+ * branch is 300 spawns; serialising them is what made startup slow.
+ */
+async function loadUntracked(opts: DiffOptions): Promise<{ files: DiffFile[]; skipped: number }> {
+  const candidates = (await untrackedFiles(opts.cwd, opts.pathspecs)).slice(0, UNTRACKED_LIMIT)
+  const loaded = await mapPool<string, UntrackedLoad>(candidates, UNTRACKED_CONCURRENCY, async (relative) => {
+    const size = await fs.stat(path.join(opts.cwd, relative)).then((info) => info.size).catch(() => 0)
+    if (size > MAX_UNTRACKED_BYTES) return { files: [], skipped: true }
+
+    const patch = await run(
+      ["diff", "--no-index", "-M", "--src-prefix=a/", "--dst-prefix=b/", `--unified=${opts.context}`, "--", "/dev/null", relative],
+      opts.cwd,
+      [0, 1],
+    ).catch(() => "")
+
+    const parsed = parsePatch(patch)
+    if (parsed.length > 0 && parsed.every((file) => file.binary)) return { files: [], skipped: true }
+    return { files: parsed, skipped: false }
+  })
+
+  return {
+    files: loaded.flatMap((entry) => entry.files),
+    skipped: loaded.filter((entry) => entry.skipped).length,
+  }
+}
+
+/**
  * One `git diff` for the whole review. 191 files and 1.1 MB parses in
  * milliseconds, so per-file lazy loading buys nothing and costs a round trip per
  * keystroke. `--untracked` folds new files in, because the agent's new files are
@@ -59,31 +141,36 @@ async function untrackedFiles(cwd: string, pathspecs: string[]): Promise<string[
  */
 export async function loadDiff(opts: DiffOptions): Promise<GitResult> {
   const paths = opts.pathspecs.length > 0 ? ["--", ...opts.pathspecs] : []
-  const patch = (await hasHead(opts.cwd))
-    ? await run(
-        ["diff", "-M", "--src-prefix=a/", "--dst-prefix=b/", `--unified=${opts.context}`, opts.base, ...paths],
-        opts.cwd,
-        [0, 1],
-      )
-    : ""
+  const head = await hasHead(opts.cwd)
+
+  let base = opts.base
+  if (head && opts.mergeBase) {
+    const merged = await mergeBaseOf(opts.cwd, opts.base)
+    if (merged) base = merged
+  }
+  if (head && opts.since && base === "HEAD") {
+    const before = await baseBefore(opts.cwd, opts.since)
+    if (before) base = before
+  }
+
+  const args = ["diff", "-M", "--src-prefix=a/", "--dst-prefix=b/", `--unified=${opts.context}`]
+  if (opts.staged) args.push("--cached")
+  args.push(base, ...paths)
+
+  const patch = head ? await run(args, opts.cwd, [0, 1]) : ""
   const files = parsePatch(patch)
 
   if (!opts.untracked) return { files, note: "" }
 
-  const extras: DiffFile[] = []
-  for (const path of (await untrackedFiles(opts.cwd, opts.pathspecs)).slice(0, 300)) {
-    const extra = await run(
-      ["diff", "--no-index", "-M", "--src-prefix=a/", "--dst-prefix=b/", `--unified=${opts.context}`, "--", "/dev/null", path],
-      opts.cwd,
-      [0, 1],
-    ).catch(() => "")
-    extras.push(...parsePatch(extra))
-  }
-
+  const untracked = await loadUntracked(opts)
   const seen = new Set(files.map((file) => file.path))
-  const added = extras.filter((file) => !seen.has(file.path))
-  return {
-    files: [...files, ...added],
-    note: added.length > 0 ? `${added.length} untracked` : "",
-  }
+  const added = untracked.files.filter((file) => !seen.has(file.path))
+  const note = [
+    added.length > 0 ? `${added.length} untracked` : "",
+    untracked.skipped > 0 ? `${untracked.skipped} large skipped` : "",
+  ]
+    .filter((part) => part.length > 0)
+    .join(", ")
+
+  return { files: [...files, ...added], note }
 }
