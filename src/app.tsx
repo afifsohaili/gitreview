@@ -78,6 +78,7 @@ import {
 } from "./review/comment-ops"
 import { formatBytes, formatRatio, memoryReport } from "./review/memory"
 import { blameCacheKey, blameGutter, blameRange, readBlameCache, writeBlameCache } from "./blame"
+import { formatAge, historySummary, readFileHistory, type FileCommit } from "./history"
 import {
   back as jumpBack,
   canBack,
@@ -254,6 +255,17 @@ export function App(props: AppProps) {
   const [quickfixCursor, setQuickfixCursor] = createSignal(0)
   const [blameOn, setBlameOn] = createSignal(false)
   const [blameCells, setBlameCells] = createSignal<Map<number, string>>(new Map())
+  const [historyOpen, setHistoryOpen] = createSignal(false)
+  const [historyLoading, setHistoryLoading] = createSignal(false)
+  const [historyCommits, setHistoryCommits] = createSignal<FileCommit[]>([])
+  const [historyCursor, setHistoryCursor] = createSignal(0)
+  const [historyPath, setHistoryPath] = createSignal("")
+  const [historyDiff, setHistoryDiff] = createSignal<{
+    sha: string
+    subject: string
+    from: string
+    files: DiffFile[]
+  } | null>(null)
   const [recording, setRecording] = createSignal<RecordingState | null>(null)
 
   let watcher: ReturnType<typeof watch> | null = null
@@ -277,12 +289,14 @@ export function App(props: AppProps) {
 
   const filterSource = () => (filtering() ? filterDraft() : pathFilter())
   const filterInvalid = () => filterSource().length > 0 && compilePathFilter(filterSource()) === null
-  const files = createMemo(() =>
-    applyPathFilter(
+  const files = createMemo(() => {
+    const looking = historyDiff()
+    if (looking) return looking.files
+    return applyPathFilter(
       applyReviewedFilter(applyNoiseFilter(allFiles(), noise()), reviewed(), hideReviewed()),
       filterSource(),
-    ),
-  )
+    )
+  })
   const tree = createMemo(() =>
     buildTree(
       riskSort() ? rankByRisk(files(), { diffPaths: allFiles().map((file) => file.path) }) : files(),
@@ -485,6 +499,75 @@ export function App(props: AppProps) {
       setBlameOn(false)
       setError((caught as Error).message)
     }
+  }
+
+  const closeHistory = () => {
+    setHistoryOpen(false)
+    setHistoryLoading(false)
+    setHistoryCursor(0)
+  }
+
+  const openHistory = async () => {
+    const file = currentFile()
+    if (!file) return setStatus("no file to look back on")
+    const target = file.path
+    setHistoryPath(target)
+    setHistoryCommits([])
+    setHistoryCursor(0)
+    setHistoryOpen(true)
+    setHistoryLoading(true)
+    setError("")
+    setStatus(`reading the log for ${target}…`)
+    try {
+      const read = await readFileHistory({ cwd: props.repo, path: target })
+      if (!read.ok) {
+        closeHistory()
+        return setStatus(read.message)
+      }
+      setHistoryCommits(read.commits)
+      const summary = historySummary(read.commits)
+      if (summary.commits === 0) setStatus(`${target} has no commits in this branch`)
+      else {
+        const authors = `${summary.authors.length} author${summary.authors.length === 1 ? "" : "s"}`
+        setStatus(`${summary.commits} commits · ${authors} · ${target}`)
+      }
+    } catch (caught) {
+      closeHistory()
+      setError((caught as Error).message)
+    }
+  }
+
+  const moveHistory = (delta: number) => {
+    const last = Math.max(0, historyCommits().length - 1)
+    setHistoryCursor((index) => Math.min(last, Math.max(0, index + delta)))
+  }
+
+  const openHistoryCommit = () => {
+    const commit = historyCommits()[historyCursor()]
+    if (!commit) return
+    if (commit.patch.length === 0) return setStatus(`${commit.sha.slice(0, 7)} has no diff for ${historyPath()}`)
+    const from = currentPath()
+    setHistoryOpen(false)
+    setHistoryDiff({ sha: commit.sha, subject: commit.subject, from, files: commit.patch })
+    setCurrentPath(commit.patch[0]!.path)
+    setCursor(0)
+    setTop(0)
+    setLeft(0)
+    setSelecting(null)
+    setStatus(`${commit.sha.slice(0, 7)} · ${commit.subject} · esc returns to the branch review`)
+  }
+
+  const leaveHistoryView = () => {
+    const commit = historyDiff()
+    if (!commit) return
+    setHistoryDiff(null)
+    setCursor(0)
+    setTop(0)
+    setLeft(0)
+    setSelecting(null)
+    setCurrentPath(commit.from)
+    ensureSelection()
+    setStatus("back to the branch review")
   }
 
   const submitGithub = async () => {
@@ -1003,6 +1086,7 @@ export function App(props: AppProps) {
   }
 
   const openComposer = () => {
+    if (historyDiff()) return setStatus("reading history — esc returns to the branch review before commenting")
     const index = nearestLine()
     if (index < 0) return setStatus("nothing to comment on in this file")
     const line = (rows()[index] as LineRow).line
@@ -1395,6 +1479,17 @@ export function App(props: AppProps) {
         return
       }
 
+      if (historyOpen()) {
+        if (name === "escape" || name === "q") {
+          closeHistory()
+          return setStatus("history closed")
+        }
+        if (name === "j" || name === "down") return moveHistory(1)
+        if (name === "k" || name === "up") return moveHistory(-1)
+        if (name === "return") return openHistoryCommit()
+        return
+      }
+
       if (goTo()) {
         const move = (delta: number) => setGoCursor(Math.max(0, Math.min(goMatches().length - 1, goCursor() + delta)))
         if (name === "escape") {
@@ -1623,6 +1718,7 @@ export function App(props: AppProps) {
       }
 
       if (name === "escape") {
+        if (historyDiff()) return leaveHistoryView()
         if (showBudget()) {
           setShowBudget(false)
           return
@@ -1633,6 +1729,7 @@ export function App(props: AppProps) {
       // Two-key prefixes, as in vim: gg, dd, zo/zc/za.
       if (pending() === "g") {
         setPending("")
+        if (name === "h" && !upper) return void openHistory()
         if (name === "g" && !upper) return move(-rows().length)
         return
       }
@@ -1929,6 +2026,12 @@ export function App(props: AppProps) {
     return { list: sessions().slice(start, start + size), start }
   })
 
+  const shownHistory = createMemo(() => {
+    const size = 8
+    const start = Math.max(0, Math.min(historyCursor() - 3, Math.max(0, historyCommits().length - size)))
+    return { list: historyCommits().slice(start, start + size), start }
+  })
+
   return (
     <box flexDirection="column" width="100%" height="100%">
       <box
@@ -2195,6 +2298,54 @@ export function App(props: AppProps) {
           height={12}
           width={dimensions().width}
         />
+      </Show>
+
+      <Show when={historyOpen()}>
+        <box
+          position="absolute"
+          bottom={3}
+          left={Math.floor(dimensions().width / 5)}
+          right={Math.floor(dimensions().width / 5)}
+          height={13}
+          border
+          borderStyle="single"
+          borderColor={C.accent}
+          backgroundColor={C.panel}
+          title={` history · ${historyPath()} · ${historyCommits().length} commits `}
+          flexDirection="column"
+        >
+          <Show when={!historyLoading()} fallback={<text fg={C.muted}>reading git log…</text>}>
+            <Show
+              when={historyCommits().length > 0}
+              fallback={<text fg={C.muted}>no commits touched this file</text>}
+            >
+              <For each={shownHistory().list}>
+                {(commit, index) => (
+                  <text
+                    wrapMode="none"
+                    bg={shownHistory().start + index() === historyCursor() ? C.selected : undefined}
+                  >
+                    <Span fg={shownHistory().start + index() === historyCursor() ? C.accent : C.dim}>
+                      {shownHistory().start + index() === historyCursor() ? "▸ " : "  "}
+                    </Span>
+                    <Span fg={C.hunk}>{commit.sha.slice(0, 7)}</Span>
+                    <Span fg={shownHistory().start + index() === historyCursor() ? C.text : C.muted}>
+                      {" "}
+                      {commit.subject}
+                    </Span>
+                    <Span fg={C.dim}>
+                      {" "}
+                      {commit.author} {formatAge(commit.time, now())}
+                    </Span>
+                  </text>
+                )}
+              </For>
+            </Show>
+          </Show>
+          <text wrapMode="none" fg={C.dim}>
+            j/k move · enter read the commit · esc back to the review
+          </text>
+        </box>
       </Show>
 
       <Show when={paletteOpen()}>
