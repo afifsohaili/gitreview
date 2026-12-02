@@ -227,25 +227,25 @@ reconnect (workstream 31/36 territory); `--exclude` on the CLI replaces config
 excludes by design; two weak tests were strengthened.
 
 
-## Wiring audit (after integration A and B)
+## Wiring audit (final)
 
-Wired (44): loader, render cache, taxonomy, opencode send/list, CLI/config,
-search, theme, syntax, budget, checklist, selection, export, state v2, counts,
-side-by-side/wrap/mouse, GitHub PR, docs/CI, analytics, playlist, risk, notes,
-operators, focus, comment ops, cache, macros, commands, bulk, quickfix, blame,
-history, resolver `g d`, ignore-whitespace, tickets, GitLab MR, clipboard/stdin,
-safety, fuzz/snapshots, packaging, binary/submodule metadata, moved lines,
-outline, commit-by-commit, streaming reload.
+Wired (49): every workstream except the background indexer. The five former
+partials now run:
 
-Partial (5): custom keymap JSON (validated, dispatch still fixed), memory unload
-plan (report only), `g e` editor handoff, whitespace marks (filter only),
-large-diff fold (10k limit wired, fold not).
+- custom keymap dispatch: a remapped key runs its action; defaults stay as
+  aliases (a removed default is not unbound), `counts: false` honoured;
+- memory unload: byte-budgeted row/pair caches, LRU eviction, `evictExcept` on
+  file switch, real `rowsBytes` in the report;
+- `g e`: `GITREVIEW_EDITOR` -> `VISUAL` -> `EDITOR` -> `vi`, suspend/spawn/resume,
+  reload after the edit;
+- whitespace marks: `:whitespace all|trailing|off`, drawn in `LineView`;
+- fold: `rowsForFileFolded`, `⋯ N hidden lines`, `za`/`zc`, fold-aware jumps,
+  comment lines split runs.
 
 Library-only (1): background indexer (`src/worker/indexer.ts`). Its query path
-duplicates `src/search.ts`, which already runs in 16 ms on 48k lines, so it was
-not forced into the keystroke path.
+duplicates `src/search.ts`, which already scans 48k lines in ~16 ms.
 
-## Definition of 100x## Definition of 100x
+## Definition of 100x## Definition of 100x## Definition of 100x
 
 Not a claim about speed. A claim about surface area and effectiveness:
 
