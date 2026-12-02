@@ -9,7 +9,7 @@ import { changeRuns, type Run } from "./highlight"
 import { sliceRuns, sliceText } from "./text"
 import { buildPrompt, makeComment, reanchor, type Comment } from "./comments"
 import { buildTree, type TreeRow } from "./tree"
-import { applyNoiseFilter } from "./filter"
+import { applyNoiseFilter, applyReviewedFilter } from "./filter"
 import { loadDiff, type DiffOptions } from "./git"
 import { listSessions, sendPrompt, sessionLabel, type Session } from "./opencode"
 import { saveState, type Persisted } from "./state"
@@ -141,6 +141,7 @@ export function App(props: AppProps) {
 
   const [allFiles, setAllFiles] = createSignal<DiffFile[]>(props.initialFiles)
   const [noise, setNoise] = createSignal(props.state?.noiseFilter ?? false)
+  const [hideReviewed, setHideReviewed] = createSignal(props.state?.hideReviewed ?? false)
   const [comments, setComments] = createSignal<Comment[]>(
     reanchor(props.state?.comments ?? [], props.initialFiles),
   )
@@ -176,7 +177,9 @@ export function App(props: AppProps) {
   const contentWidth = () => Math.max(10, dimensions().width - treeWidth() - 4 - 9)
   const half = () => Math.max(1, Math.floor(view() / 2))
 
-  const files = createMemo(() => applyNoiseFilter(allFiles(), noise()))
+  const files = createMemo(() =>
+    applyReviewedFilter(applyNoiseFilter(allFiles(), noise()), reviewed(), hideReviewed()),
+  )
   const tree = createMemo(() => buildTree(files(), collapsed()))
   const currentFile = createMemo(() => files().find((file) => file.path === currentPath()) ?? files()[0])
   const maxLine = createMemo(() => {
@@ -232,6 +235,7 @@ export function App(props: AppProps) {
       reviewed: [...reviewed()],
       collapsed: [...collapsed()],
       noiseFilter: noise(),
+      hideReviewed: hideReviewed(),
     })
   }
 
@@ -507,6 +511,9 @@ export function App(props: AppProps) {
         if (upper) return void reload("reloaded")
         const file = currentFile()
         if (!file) return
+        const list = tree().filter((row): row is TreeFile => row.kind === "file")
+        const index = list.findIndex((row) => row.file.path === file.path)
+        const advanceTo = list[Math.min(list.length - 1, index + 1)]?.file.path
         setReviewed((set) => {
           const next = new Set(set)
           if (next.has(file.path)) next.delete(file.path)
@@ -514,8 +521,18 @@ export function App(props: AppProps) {
           return next
         })
         persist()
-        if (watching()) return
-        return moveFile(1)
+        if (advanceTo && advanceTo !== file.path) selectFile(advanceTo)
+      }
+      if (name === "v") {
+        const next = !hideReviewed()
+        setHideReviewed(next)
+        persist()
+        if (next) {
+          const first = tree().find((row): row is TreeFile => row.kind === "file" && !reviewed().has(row.file.path))
+          if (first) selectFile(first.file.path)
+          else setStatus("every file is reviewed")
+        }
+        return setStatus(next ? "reviewed hidden" : "reviewed shown")
       }
       if (name === "f") {
         setNoise((value) => !value)
@@ -622,6 +639,7 @@ export function App(props: AppProps) {
             {detached().length} detached · {comments().filter((comment) => comment.status === "sent").length} sent
             {watching() ? " · watch" : ""}
             {noise() ? " · noise hidden" : ""}
+            {hideReviewed() ? " · reviewed hidden" : ""}
           </Span>
         </text>
         <Show
@@ -629,7 +647,7 @@ export function App(props: AppProps) {
           fallback={
             <text wrapMode="none" fg={C.dim}>
               j/k · ctrl+f/b half · h/l scroll · gg/G · c comment · dd · s send · o session · r reviewed · zo/zc ·
-              f noise · R reload · q quit
+              f noise · v reviewed · R reload · q quit
             </text>
           }
         >

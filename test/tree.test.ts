@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { buildTree } from "../src/tree"
-import { applyNoiseFilter, isNoise } from "../src/filter"
+import { applyNoiseFilter, applyReviewedFilter, isNoise } from "../src/filter"
 import type { DiffFile } from "../src/types"
 
 const file = (path: string, additions = 1, deletions = 0): DiffFile => ({
@@ -64,5 +64,21 @@ describe("isNoise", () => {
     for (const path of ["src/a.ts", "src/a.test.tsx", "prisma/schema.prisma", "docs/x.md.txt"]) {
       expect(isNoise(path)).toBe(false)
     }
+  })
+})
+
+describe("applyReviewedFilter", () => {
+  const files = [file("a.ts"), file("b.ts"), file("c.ts")]
+
+  it("keeps everything until the toggle is on", () => {
+    expect(applyReviewedFilter(files, new Set(["a.ts"]), false).map((f) => f.path)).toEqual(["a.ts", "b.ts", "c.ts"])
+  })
+
+  it("hides exactly the reviewed files when on", () => {
+    expect(applyReviewedFilter(files, new Set(["a.ts"]), true).map((f) => f.path)).toEqual(["b.ts", "c.ts"])
+  })
+
+  it("empties the list when every file is reviewed", () => {
+    expect(applyReviewedFilter(files, new Set(["a.ts", "b.ts", "c.ts"]), true)).toEqual([])
   })
 })

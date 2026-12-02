@@ -51,6 +51,7 @@ Vim-shaped, because a review is read with the hands already on `j`/`k`.
 | `s` / `S` | send every queued comment / send this one |
 | `o` | pick the opencode session that receives reviews |
 | `r` | mark the file reviewed, then move to the next |
+| `v` | hide the files already marked reviewed |
 | `f` | hide noise (lockfiles, `*.md`, minified, snapshots) |
 | `R` | re-read the diff |
 | `w` | watch the repo and re-read after edits |
@@ -80,8 +81,8 @@ the legacy `/message` shape on a 4xx. The service is discovered from
 
 ## State
 
-Comments, reviewed files, collapsed directories, the noise toggle and the target
-session live in `~/.local/state/gitreview/<repo-slug>-<hash>.json`. Nothing is
+Comments, reviewed files, collapsed directories, the noise and reviewed toggles and
+the target session live in `~/.local/state/gitreview/<repo-slug>-<hash>.json`. Nothing is
 written into the repository. A comment stores the quoted line as well as its
 number, so after the agent edits the file it is found again by text; if the line
 cannot be found it is shown as `detached`, never moved silently.

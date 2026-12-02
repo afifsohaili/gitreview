@@ -19,3 +19,7 @@ export function isNoise(path: string): boolean {
 export function applyNoiseFilter(files: DiffFile[], hide: boolean): DiffFile[] {
   return hide ? files.filter((file) => !isNoise(file.path)) : files
 }
+
+export function applyReviewedFilter(files: DiffFile[], reviewed: Set<string>, hide: boolean): DiffFile[] {
+  return hide ? files.filter((file) => !reviewed.has(file.path)) : files
+}

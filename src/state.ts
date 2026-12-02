@@ -11,6 +11,7 @@ export type Persisted = {
   reviewed: string[]
   collapsed: string[]
   noiseFilter: boolean
+  hideReviewed?: boolean
 }
 
 export function stateFile(repo: string): string {
