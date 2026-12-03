@@ -82,7 +82,7 @@ Every replaceable boundary is an interface plus one selection point:
 
 ## Performance budgets
 
-The gate is `test/bench/bench.ts --check`:
+The gate is `test/bench/bench.ts --check` locally, and the same check with a 2.5x tolerance on shared CI runners:
 
 | Work | Budget |
 |---|---|

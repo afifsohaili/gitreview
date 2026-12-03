@@ -6,6 +6,17 @@ import type { Comment } from "../../src/comments"
 import type { DiffFile } from "../../src/types"
 
 const check = process.argv.includes("--check")
+const toleranceArg = process.argv.findIndex((arg) => arg === "--tolerance" || arg.startsWith("--tolerance="))
+const tolerance =
+  toleranceArg === -1
+    ? 1
+    : (() => {
+        const raw = process.argv[toleranceArg].includes("=")
+          ? process.argv[toleranceArg].split("=")[1]
+          : process.argv[toleranceArg + 1]
+        const value = Number(raw)
+        return Number.isFinite(value) && value >= 1 ? value : 1
+      })()
 const asJson = process.argv.includes("--json")
 
 type Result = { name: string; ms: number; budget: number; detail: string }
@@ -97,13 +108,17 @@ measure("tree: every file", 10, `${parsed.length} files`, () => {
   buildTree(parsed, new Set())
 })
 
+if (tolerance !== 1 && !asJson) {
+  console.log(`tolerance x${tolerance} applied to every budget\n`)
+}
+
 if (asJson) {
   process.stdout.write(JSON.stringify(results, null, 2) + "\n")
 } else {
   const pad = (value: string, width: number) => value.padEnd(width)
   console.log(pad("benchmark", 42) + pad("median", 10) + pad("budget", 10) + "detail")
   for (const result of results) {
-    const flag = result.ms > result.budget ? "OVER" : "ok"
+    const flag = result.ms > result.budget * tolerance ? "OVER" : "ok"
     console.log(
       pad(result.name, 42) +
         pad(`${result.ms.toFixed(2)} ms`, 10) +
@@ -114,7 +129,7 @@ if (asJson) {
 }
 
 if (check) {
-  const over = results.filter((result) => result.ms > result.budget)
+  const over = results.filter((result) => result.ms > result.budget * tolerance)
   if (over.length > 0) {
     console.error(`\n${over.length} benchmark(s) over budget: ${over.map((o) => o.name).join(", ")}`)
     process.exit(1)
