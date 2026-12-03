@@ -149,7 +149,7 @@ test/cache.test.ts:
 
 # Unhandled error between tests
 -------------------------------
-error: Cannot find module '../src/cache' from '/Users/afifsohaili/Projects/gitreview/.worktrees/w7-cache/test/cache.test.ts'
+error: Cannot find module '../src/cache' from '<repo>/.worktrees/w7-cache/test/cache.test.ts'
 -------------------------------
 
 
@@ -223,7 +223,7 @@ Restored, re-ran: 43 pass, 0 fail.
 
 ## Gates
 
-Run from `/Users/afifsohaili/Projects/gitreview/.worktrees/w7-cache`:
+Run from `<repo>/.worktrees/w7-cache`:
 
 - `bun run typecheck`: clean (`tsc --noEmit`, no output).
 - `bun test`: 1029 pass, 0 fail, 4868 expect calls, 37 files. Suite 986 → 1029.

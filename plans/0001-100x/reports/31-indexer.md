@@ -143,7 +143,7 @@ test/indexer.test.ts:
 
 # Unhandled error between tests
 -------------------------------
-error: Cannot find module '../src/worker/indexer' from '/Users/afifsohaili/Projects/gitreview/.worktrees/w7-indexer/test/indexer.test.ts'
+error: Cannot find module '../src/worker/indexer' from '<repo>/.worktrees/w7-indexer/test/indexer.test.ts'
 -------------------------------
 
 
@@ -234,7 +234,7 @@ Both restored, re-ran: 31 pass, 0 fail.
 
 ## Gates
 
-Run from `/Users/afifsohaili/Projects/gitreview/.worktrees/w7-indexer`:
+Run from `<repo>/.worktrees/w7-indexer`:
 
 - `bun run typecheck`: clean (`tsc --noEmit`, no output).
 - `bun test`: 1017 pass, 0 fail, 4855 expect calls, 37 files. Suite 986 → 1017.

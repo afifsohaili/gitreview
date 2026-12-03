@@ -120,7 +120,7 @@ test/git-stream.test.ts:
 
 # Unhandled error between tests
 -------------------------------
-error: Cannot find module '../src/git-stream' from '/Users/afifsohaili/Projects/gitreview/.worktrees/w6-stream/test/git-stream.test.ts'
+error: Cannot find module '../src/git-stream' from '<repo>/.worktrees/w6-stream/test/git-stream.test.ts'
 -------------------------------
 
 

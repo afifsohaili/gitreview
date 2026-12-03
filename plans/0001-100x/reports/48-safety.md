@@ -134,7 +134,7 @@ test/safety.test.ts:
 
 # Unhandled error between tests
 -------------------------------
-error: Cannot find module '../src/safety' from '/Users/afifsohaili/Projects/gitreview/.worktrees/w10-safety/test/safety.test.ts'
+error: Cannot find module '../src/safety' from '<repo>/.worktrees/w10-safety/test/safety.test.ts'
 -------------------------------
 
 

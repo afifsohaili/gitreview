@@ -152,7 +152,7 @@ test/risk.test.ts:
 
 # Unhandled error between tests
 -------------------------------
-error: Cannot find module '../src/review/risk' from '/Users/afifsohaili/Projects/gitreview/.worktrees/w5-risk/test/risk.test.ts'
+error: Cannot find module '../src/review/risk' from '<repo>/.worktrees/w5-risk/test/risk.test.ts'
 -------------------------------
 
 
@@ -211,7 +211,7 @@ Restored `config: 15`, re-ran: 55 pass, 0 fail.
 
 ## Gates
 
-Run from `/Users/afifsohaili/Projects/gitreview/.worktrees/w5-risk`:
+Run from `<repo>/.worktrees/w5-risk`:
 
 - `bun run typecheck`: clean (`tsc --noEmit`, no output).
 - `bun test`: 673 pass, 0 fail, 3433 expect calls, 27 files. Suite 618 → 673.

@@ -140,7 +140,7 @@ test/memory.test.ts:
 
 # Unhandled error between tests
 -------------------------------
-error: Cannot find module '../src/review/memory' from '/Users/afifsohaili/Projects/gitreview/.worktrees/w6-memory/test/memory.test.ts'
+error: Cannot find module '../src/review/memory' from '<repo>/.worktrees/w6-memory/test/memory.test.ts'
 -------------------------------
 
 
@@ -226,7 +226,7 @@ Restored, re-ran: 47 pass, 0 fail.
 
 ## Gates
 
-Run from `/Users/afifsohaili/Projects/gitreview/.worktrees/w6-memory`:
+Run from `<repo>/.worktrees/w6-memory`:
 
 - `bun run typecheck`: clean (`tsc --noEmit`, no output).
 - `bun test`: 851 pass, 0 fail, 3807 expect calls, 32 files. Suite 804 → 851.

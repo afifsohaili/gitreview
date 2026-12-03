@@ -117,7 +117,7 @@ test/analytics.test.ts:
 
 # Unhandled error between tests
 -------------------------------
-error: Cannot find module '../src/review/analytics' from '/Users/afifsohaili/Projects/gitreview/.worktrees/w5-analytics/test/analytics.test.ts'
+error: Cannot find module '../src/review/analytics' from '<repo>/.worktrees/w5-analytics/test/analytics.test.ts'
 -------------------------------
 
 

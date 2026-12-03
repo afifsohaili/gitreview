@@ -41,7 +41,7 @@ test/focus.test.ts:
 
 # Unhandled error between tests
 -------------------------------
-error: Cannot find module '../src/review/focus' from '/Users/afifsohaili/Projects/gitreview/.worktrees/w6-focus/test/focus.test.ts'
+error: Cannot find module '../src/review/focus' from '<repo>/.worktrees/w6-focus/test/focus.test.ts'
 -------------------------------
 
  0 pass

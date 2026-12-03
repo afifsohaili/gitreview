@@ -117,7 +117,7 @@ test/outline.test.ts:
 
 # Unhandled error between tests
 -------------------------------
-error: Cannot find module '../src/ui/outline-model' from '/Users/afifsohaili/Projects/gitreview/.worktrees/w8-outline/test/outline.test.ts'
+error: Cannot find module '../src/ui/outline-model' from '<repo>/.worktrees/w8-outline/test/outline.test.ts'
 -------------------------------
 
 

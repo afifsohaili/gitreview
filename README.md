@@ -1,5 +1,11 @@
 # gitreview
 
+[![ci](https://github.com/afifsohaili/gitreview/actions/workflows/ci.yml/badge.svg)](https://github.com/afifsohaili/gitreview/actions/workflows/ci.yml)
+[![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![bun](https://img.shields.io/badge/bun-1.3%2B-black)](https://bun.sh)
+
+[Docs](docs/ARCHITECTURE.md) · [Testing](docs/TESTING.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md)
+
 A terminal reviewer for a branch diff. It parses `git diff` once, shows a tree of
 only the paths the branch touched, opens one file at a time, queues line comments
 with a severity, and sends them to an [opencode](https://opencode.ai) session
@@ -24,11 +30,10 @@ writes state outside the repository, and never stages, commits or pushes.
 Bun 1.3 or newer (CI pins 1.3.14), `git`, and — for sending — a running
 opencode.
 
-The package is private, so there is no registry install. Clone the checkout and
-install once:
+Not published to npm. Clone the repository and install once:
 
 ```sh
-git clone <remote> gitreview
+git clone https://github.com/afifsohaili/gitreview.git
 cd gitreview
 bun install
 ```
@@ -381,3 +386,19 @@ Herdr pane and is local only, never CI:
 ```sh
 HERDR_ENV=1 ./scripts/smoke-herdr.sh
 ```
+
+## Contributing
+
+Changes start with a failing test. Read [CONTRIBUTING.md](CONTRIBUTING.md) for
+setup, the gate, and where each module lives. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+maps the data flow; [docs/TESTING.md](docs/TESTING.md) explains the four test
+layers and the live TUI smoke.
+
+```sh
+bun run verify        # typecheck + tests + benchmark budgets
+HERDR_ENV=1 bun run smoke
+```
+
+## License
+
+MIT © 2026 Afif Sohaili. See [LICENSE](LICENSE).

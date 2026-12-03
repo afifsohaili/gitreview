@@ -2,7 +2,7 @@
 
 Status: complete, gates green, one commit on `partials/memory`.
 Branch: `partials/memory`.
-Worktree: `/Users/afifsohaili/Projects/gitreview/.worktrees/p-memory`.
+Worktree: `<repo>/.worktrees/p-memory`.
 Commit: `perf(cache): enforce a memory budget and evict by file` (the commit
 that carries this report).
 
@@ -94,7 +94,7 @@ test/model.test.ts:
 
 # Unhandled error between tests
 -------------------------------
-SyntaxError: Export named 'MIN_ROW_BUDGET_BYTES' not found in module '/Users/afifsohaili/Projects/gitreview/.worktrees/p-memory/src/review/model.ts'.
+SyntaxError: Export named 'MIN_ROW_BUDGET_BYTES' not found in module '<repo>/.worktrees/p-memory/src/review/model.ts'.
 -------------------------------
 
 
@@ -102,7 +102,7 @@ test/memory.test.ts:
 
 # Unhandled error between tests
 -------------------------------
-SyntaxError: Export named 'formatMemory' not found in module '/Users/afifsohaili/Projects/gitreview/.worktrees/p-memory/src/review/memory.ts'.
+SyntaxError: Export named 'formatMemory' not found in module '<repo>/.worktrees/p-memory/src/review/memory.ts'.
 -------------------------------
 
 
@@ -145,7 +145,7 @@ Restored; re-ran: 1773 pass, 0 fail.
 
 ## Gates
 
-Run from `/Users/afifsohaili/Projects/gitreview/.worktrees/p-memory`:
+Run from `<repo>/.worktrees/p-memory`:
 
 - `bun run typecheck`: clean (`tsc --noEmit`, no output).
 - `bun test`: 1773 pass, 0 fail, 7720 expect calls, 60 files.

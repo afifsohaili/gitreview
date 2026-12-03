@@ -51,7 +51,7 @@ test/notes.test.ts:
 
 # Unhandled error between tests
 -------------------------------
-error: Cannot find module '../src/review/notes' from '/Users/afifsohaili/Projects/gitreview/.worktrees/w5-notes/test/notes.test.ts'
+error: Cannot find module '../src/review/notes' from '<repo>/.worktrees/w5-notes/test/notes.test.ts'
 -------------------------------
 
 

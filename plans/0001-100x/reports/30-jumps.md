@@ -79,7 +79,7 @@ Before `src/ui/jumps.ts` existed:
 test/jumps.test.ts:
 # Unhandled error between tests
 -------------------------------
-error: Cannot find module '../src/ui/jumps' from '/Users/afifsohaili/Projects/gitreview/.worktrees/w6-jumps/test/jumps.test.ts'
+error: Cannot find module '../src/ui/jumps' from '<repo>/.worktrees/w6-jumps/test/jumps.test.ts'
 -------------------------------
  0 pass
  1 fail

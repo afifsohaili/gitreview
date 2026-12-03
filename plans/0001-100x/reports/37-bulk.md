@@ -92,7 +92,7 @@ test/bulk.test.ts:
 
 # Unhandled error between tests
 -------------------------------
-error: Cannot find module '../src/review/bulk' from '/Users/afifsohaili/Projects/gitreview/.worktrees/w8-bulk/test/bulk.test.ts'
+error: Cannot find module '../src/review/bulk' from '<repo>/.worktrees/w8-bulk/test/bulk.test.ts'
 -------------------------------
 
  0 pass
@@ -116,7 +116,7 @@ error: expect(received).toEqual(expected)
 - Expected  - 0
 + Received  + 2
 
-      at <anonymous> (/Users/afifsohaili/Projects/gitreview/.worktrees/w8-bulk/test/bulk.test.ts:169:23)
+      at <anonymous> (<repo>/.worktrees/w8-bulk/test/bulk.test.ts:169:23)
 (fail) bulkUnmarkReviewed > returns a new set with the selection removed [1.31ms]
  33 pass
  1 fail

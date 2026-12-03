@@ -1,0 +1,60 @@
+name: Bug report
+description: Something renders wrong, crashes or sends the wrong thing.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. A terminal screenshot as text, the exact keys, and
+        the diff shape are more useful than a description.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Output of `gitreview --version`, or the commit you built.
+    validations:
+      required: true
+  - type: input
+    id: terminal
+    attributes:
+      label: Terminal
+      description: Terminal, multiplexer, font, and whether it reports the kitty keyboard protocol.
+    validations:
+      required: true
+  - type: input
+    id: command
+    attributes:
+      label: Command
+      description: The exact invocation, including the base ref and flags.
+      placeholder: gitreview HEAD~20
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps and keys
+      description: What you pressed, in order, and what happened.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual
+      description: Paste the screen as text if possible. Do not paste secrets.
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I removed secrets and tokens from the output.
+          required: true
+        - label: I searched existing issues for the same behaviour.
+          required: true

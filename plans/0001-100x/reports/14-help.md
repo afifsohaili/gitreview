@@ -98,7 +98,7 @@ Second red after the first implementation, proving the `.tsx` import problem:
 
 ```
 SyntaxError: Export named 'jsxDEV' not found in module
-  '/Users/afifsohaili/Projects/gitreview/node_modules/@opentui/solid/jsx-runtime.d.ts'.
+  '<repo>/node_modules/@opentui/solid/jsx-runtime.d.ts'.
  0 pass
  1 fail
 ```

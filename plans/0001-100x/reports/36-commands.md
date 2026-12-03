@@ -115,7 +115,7 @@ test/commands.test.ts:
 
 # Unhandled error between tests
 -------------------------------
-error: Cannot find module '../src/ui/commands' from '/Users/afifsohaili/Projects/gitreview/.worktrees/w8-commands/test/commands.test.ts'
+error: Cannot find module '../src/ui/commands' from '<repo>/.worktrees/w8-commands/test/commands.test.ts'
 -------------------------------
 
  0 pass

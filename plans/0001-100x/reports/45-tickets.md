@@ -97,7 +97,7 @@ test/tickets.test.ts:
 
 # Unhandled error between tests
 -------------------------------
-error: Cannot find module '../src/tickets' from '/Users/afifsohaili/Projects/gitreview/.worktrees/w9-tickets/test/tickets.test.ts'
+error: Cannot find module '../src/tickets' from '<repo>/.worktrees/w9-tickets/test/tickets.test.ts'
 -------------------------------
 
 

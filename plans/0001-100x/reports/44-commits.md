@@ -121,7 +121,7 @@ test/commits.test.ts:
 
 # Unhandled error between tests
 -------------------------------
-error: Cannot find module '../src/commits' from '/Users/afifsohaili/Projects/gitreview/.worktrees/w9-commits/test/commits.test.ts'
+error: Cannot find module '../src/commits' from '<repo>/.worktrees/w9-commits/test/commits.test.ts'
 -------------------------------
 
 

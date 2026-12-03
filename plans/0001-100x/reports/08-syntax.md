@@ -90,7 +90,7 @@ test/syntax.test.ts:
 
 # Unhandled error between tests
 -------------------------------
-error: Cannot find module '../src/syntax' from '/Users/afifsohaili/Projects/gitreview/.worktrees/w2-syntax/test/syntax.test.ts'
+error: Cannot find module '../src/syntax' from '<repo>/.worktrees/w2-syntax/test/syntax.test.ts'
 -------------------------------
 
  0 pass

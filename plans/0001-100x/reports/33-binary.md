@@ -62,7 +62,7 @@ test/binary.test.ts:
 
 # Unhandled error between tests
 -------------------------------
-error: Cannot find module '../src/binary' from '/Users/afifsohaili/Projects/gitreview/.worktrees/w7-binary/test/binary.test.ts'
+error: Cannot find module '../src/binary' from '<repo>/.worktrees/w7-binary/test/binary.test.ts'
 -------------------------------
 
 

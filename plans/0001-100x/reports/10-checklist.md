@@ -94,7 +94,7 @@ test/checklist.test.ts:
 
 # Unhandled error between tests
 -------------------------------
-error: Cannot find module '../src/review/checklist' from '/Users/afifsohaili/Projects/gitreview/.worktrees/w2-checklist/test/checklist.test.ts'
+error: Cannot find module '../src/review/checklist' from '<repo>/.worktrees/w2-checklist/test/checklist.test.ts'
 -------------------------------
 
 

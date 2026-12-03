@@ -120,7 +120,7 @@ test/export.test.ts:
 
 # Unhandled error between tests
 -------------------------------
-error: Cannot find module '../src/export' from '/Users/afifsohaili/Projects/gitreview/.worktrees/w3-export/test/export.test.ts'
+error: Cannot find module '../src/export' from '<repo>/.worktrees/w3-export/test/export.test.ts'
 -------------------------------
 
 

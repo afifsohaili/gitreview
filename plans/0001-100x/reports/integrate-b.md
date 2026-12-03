@@ -31,7 +31,7 @@ test/outline.test.ts:
 # Unhandled error between tests
 -------------------------------
 SyntaxError: Export named 'OUTLINE_MIN_WIDTH' not found in module
-'/Users/afifsohaili/Projects/gitreview/.worktrees/integrate-b/src/ui/outline-model.ts'.
+'<repo>/.worktrees/integrate-b/src/ui/outline-model.ts'.
 -------------------------------
 
 test/git.test.ts:
@@ -39,7 +39,7 @@ test/git.test.ts:
 # Unhandled error between tests
 -------------------------------
 SyntaxError: Export named 'diffArgs' not found in module
-'/Users/afifsohaili/Projects/gitreview/.worktrees/integrate-b/src/git.ts'.
+'<repo>/.worktrees/integrate-b/src/git.ts'.
 -------------------------------
 
  0 pass

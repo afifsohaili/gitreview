@@ -98,7 +98,7 @@ test/gitlab.test.ts:
 
 # Unhandled error between tests
 -------------------------------
-error: Cannot find module '../src/gitlab' from '/Users/afifsohaili/Projects/gitreview/.worktrees/w10-gitlab/test/gitlab.test.ts'
+error: Cannot find module '../src/gitlab' from '<repo>/.worktrees/w10-gitlab/test/gitlab.test.ts'
 -------------------------------
 
 

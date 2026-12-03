@@ -120,7 +120,7 @@ test/clipboard.test.ts:
 
 # Unhandled error between tests
 -------------------------------
-error: Cannot find module '../src/clipboard' from '/Users/afifsohaili/Projects/gitreview/.worktrees/w10-clipboard/test/clipboard.test.ts'
+error: Cannot find module '../src/clipboard' from '<repo>/.worktrees/w10-clipboard/test/clipboard.test.ts'
 -------------------------------
 
 

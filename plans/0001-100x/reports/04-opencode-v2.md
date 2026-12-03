@@ -50,7 +50,7 @@ test/opencode.test.ts:
 1 | })
 2 | {
     ^
-SyntaxError: Export named 'activeSessions' not found in module '/Users/afifsohaili/Projects/gitreview/.worktrees/w1-opencode/src/opencode.ts'.
+SyntaxError: Export named 'activeSessions' not found in module '<repo>/.worktrees/w1-opencode/src/opencode.ts'.
  0 pass
  1 fail
  1 error

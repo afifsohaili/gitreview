@@ -2,7 +2,7 @@
 
 Status: complete, gates green, one commit on `partials/editor`.
 Branch: `partials/editor`.
-Worktree: `/Users/afifsohaili/Projects/gitreview/.worktrees/p-editor`.
+Worktree: `<repo>/.worktrees/p-editor`.
 Commit: `feat(ui): open the current line in the editor and come back` (the commit
 that carries this report).
 
@@ -124,7 +124,7 @@ test/resolve.test.ts:
 
 # Unhandled error between tests
 -------------------------------
-SyntaxError: Export named 'editorTarget' not found in module '/Users/afifsohaili/Projects/gitreview/.worktrees/p-editor/src/resolve.ts'.
+SyntaxError: Export named 'editorTarget' not found in module '<repo>/.worktrees/p-editor/src/resolve.ts'.
 -------------------------------
 
 
@@ -160,7 +160,7 @@ Restored both; 67 pass, 0 fail in `test/resolve.test.ts`, 1842 pass overall.
 
 ## Gates
 
-Run from `/Users/afifsohaili/Projects/gitreview/.worktrees/p-editor`:
+Run from `<repo>/.worktrees/p-editor`:
 
 - `bun run typecheck`: clean (`tsc --noEmit`, no output).
 - `bun test`: 1842 pass, 0 fail, 7853 expect calls, 60 files.

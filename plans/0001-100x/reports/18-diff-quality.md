@@ -153,7 +153,7 @@ test/patch.test.ts:
 2 | {
     ^
 SyntaxError: Export named 'parsePatchDetailed' not found in module
-'/Users/afifsohaili/Projects/gitreview/.worktrees/w4-diffq/src/patch.ts'.
+'<repo>/.worktrees/w4-diffq/src/patch.ts'.
 -------------------------------
 
 test/highlight.test.ts:
@@ -164,7 +164,7 @@ test/highlight.test.ts:
 2 | {
     ^
 SyntaxError: Export named 'hunkContext' not found in module
-'/Users/afifsohaili/Projects/gitreview/.worktrees/w4-diffq/src/highlight.ts'.
+'<repo>/.worktrees/w4-diffq/src/highlight.ts'.
 -------------------------------
 
  0 pass

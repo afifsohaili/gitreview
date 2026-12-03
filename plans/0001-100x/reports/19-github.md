@@ -38,7 +38,7 @@ test/github.test.ts:
 
 # Unhandled error between tests
 -------------------------------
-error: Cannot find module '../src/github' from '/Users/afifsohaili/Projects/gitreview/.worktrees/w4-github/test/github.test.ts'
+error: Cannot find module '../src/github' from '<repo>/.worktrees/w4-github/test/github.test.ts'
 -------------------------------
 
  0 pass

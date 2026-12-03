@@ -107,7 +107,7 @@ test/resolve.test.ts:
 
 # Unhandled error between tests
 -------------------------------
-error: Cannot find module '../src/resolve' from '/Users/afifsohaili/Projects/gitreview/.worktrees/w9-resolve/test/resolve.test.ts'
+error: Cannot find module '../src/resolve' from '<repo>/.worktrees/w9-resolve/test/resolve.test.ts'
 -------------------------------
 
 

@@ -74,7 +74,7 @@ First run, before `src/ui/macros.ts` existed:
 ```
 test/macros.test.ts:
 # Unhandled error between tests
-error: Cannot find module '../src/ui/macros' from '/Users/afifsohaili/Projects/gitreview/.worktrees/w7-macros/test/macros.test.ts'
+error: Cannot find module '../src/ui/macros' from '<repo>/.worktrees/w7-macros/test/macros.test.ts'
  0 pass
  1 fail
  1 error

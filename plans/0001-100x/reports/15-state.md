@@ -83,7 +83,7 @@ test/state.test.ts:
 # Unhandled error between tests
 -------------------------------
 SyntaxError: Export named 'setStateWriter' not found in module
-'/Users/afifsohaili/Projects/gitreview/.worktrees/w3-state/src/state.ts'.
+'<repo>/.worktrees/w3-state/src/state.ts'.
 -------------------------------
 
  0 pass

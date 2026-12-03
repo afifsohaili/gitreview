@@ -73,7 +73,7 @@ test/quickfix.test.ts:
 
 # Unhandled error between tests
 -------------------------------
-error: Cannot find module '../src/ui/quickfix-model' from '/Users/afifsohaili/Projects/gitreview/.worktrees/w8-quickfix/test/quickfix.test.ts'
+error: Cannot find module '../src/ui/quickfix-model' from '<repo>/.worktrees/w8-quickfix/test/quickfix.test.ts'
 -------------------------------
 
  0 pass

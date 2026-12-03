@@ -2,7 +2,7 @@
 
 Status: complete, gates green, one commit on `partials/fold`.
 Branch: `partials/fold`.
-Worktree: `/Users/afifsohaili/Projects/gitreview/.worktrees/p-fold`.
+Worktree: `<repo>/.worktrees/p-fold`.
 Commit: `feat(diff): fold long unchanged runs into one row` (the commit that
 carries this report).
 
@@ -111,7 +111,7 @@ test/model.test.ts:
 
 # Unhandled error between tests
 -------------------------------
-SyntaxError: Export named 'foldIndex' not found in module '/Users/afifsohaili/Projects/gitreview/.worktrees/p-fold/src/review/model.ts'.
+SyntaxError: Export named 'foldIndex' not found in module '<repo>/.worktrees/p-fold/src/review/model.ts'.
 -------------------------------
 
 
@@ -136,7 +136,7 @@ Restored; re-ran: 53 pass, 0 fail.
 
 ## Gates
 
-Run from `/Users/afifsohaili/Projects/gitreview/.worktrees/p-fold`:
+Run from `<repo>/.worktrees/p-fold`:
 
 - `bun run typecheck`: clean (`tsc --noEmit`, no output).
 - `bun test`: 1807 pass, 0 fail, 7793 expect calls, 60 files.

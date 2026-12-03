@@ -36,7 +36,7 @@ test/model.test.ts:
 1 | })
 2 | {
     ^
-SyntaxError: Export named 'createRowCache' not found in module '/Users/afifsohaili/Projects/gitreview/.worktrees/w1-perf/src/review/model.ts'.
+SyntaxError: Export named 'createRowCache' not found in module '<repo>/.worktrees/w1-perf/src/review/model.ts'.
       at loadAndEvaluateModule (2:1)
 -------------------------------
 

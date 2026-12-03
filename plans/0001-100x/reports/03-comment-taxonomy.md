@@ -105,7 +105,7 @@ defaults). No assertion was removed.
 ```
 $ bun test test/comments.test.ts
 SyntaxError: Export named 'nextCategory' not found in module
-  '/Users/afifsohaili/Projects/gitreview/.worktrees/w1-comments/src/comments.ts'.
+  '<repo>/.worktrees/w1-comments/src/comments.ts'.
  0 pass
  1 fail
  1 error

@@ -1,0 +1,30 @@
+name: Feature request
+description: A review action or reading aid that is missing.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The review problem
+      description: What are you unable to do today? Name the diff and the moment.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed key or behaviour
+      description: Which key, which screen, what happens after. A sketch in text is fine.
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives
+      description: An existing tool, a shell pipeline, or a key you already press instead.
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: Scope
+      options:
+        - label: This is a review action, not a git client feature.
+          required: true
+        - label: This does not require writing to the repository.
+          required: true

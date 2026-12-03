@@ -98,7 +98,7 @@ test/budget.test.ts:
 
 # Unhandled error between tests
 -------------------------------
-error: Cannot find module '../src/review/budget' from '/Users/afifsohaili/Projects/gitreview/.worktrees/w2-budget/test/budget.test.ts'
+error: Cannot find module '../src/review/budget' from '<repo>/.worktrees/w2-budget/test/budget.test.ts'
 -------------------------------
 
 

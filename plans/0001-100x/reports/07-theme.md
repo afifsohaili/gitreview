@@ -106,7 +106,7 @@ $ bun test test/theme.test.ts
 test/theme.test.ts:
 # Unhandled error between tests
 error: Cannot find module '../src/ui/theme-builtin' from
-'/Users/afifsohaili/Projects/gitreview/.worktrees/w2-theme/test/theme.test.ts'
+'<repo>/.worktrees/w2-theme/test/theme.test.ts'
 
  0 pass
  1 fail

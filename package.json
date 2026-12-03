@@ -34,5 +34,25 @@
   "devDependencies": {
     "@types/bun": "latest",
     "typescript": "^5"
-  }
+  },
+  "description": "Keyboard-first terminal review for branch diffs, with comments delivered to an opencode session.",
+  "license": "MIT",
+  "author": "Afif Sohaili <afifnajib@gmail.com>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/afifsohaili/gitreview.git"
+  },
+  "homepage": "https://github.com/afifsohaili/gitreview#readme",
+  "bugs": {
+    "url": "https://github.com/afifsohaili/gitreview/issues"
+  },
+  "keywords": [
+    "git",
+    "diff",
+    "review",
+    "tui",
+    "terminal",
+    "opencode",
+    "code-review"
+  ]
 }

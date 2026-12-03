@@ -2,7 +2,7 @@
 
 Status: complete, gates green, one commit on `partials/fold-ui`.
 Branch: `partials/fold-ui`.
-Worktree: `/Users/afifsohaili/Projects/gitreview/.worktrees/p-foldui`.
+Worktree: `<repo>/.worktrees/p-foldui`.
 Commit: `feat(ui): fold unchanged runs into one row` (the commit that carries
 this report).
 
@@ -77,7 +77,7 @@ The app wiring itself is covered by the smoke checks below, not by a unit test.
 
 ## Gates
 
-Run from `/Users/afifsohaili/Projects/gitreview/.worktrees/p-foldui`:
+Run from `<repo>/.worktrees/p-foldui`:
 
 - `bun run typecheck`: clean (`tsc --noEmit`, no output).
 - `bun test`: 1826 pass, 0 fail, 7830 expect calls, 60 files.

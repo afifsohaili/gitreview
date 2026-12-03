@@ -76,7 +76,7 @@ bun test test/playlist.test.ts
 
 # Unhandled error between tests
 -------------------------------
-error: Cannot find module '../src/review/playlist' from '/Users/afifsohaili/Projects/gitreview/.worktrees/w5-playlist/test/playlist.test.ts'
+error: Cannot find module '../src/review/playlist' from '<repo>/.worktrees/w5-playlist/test/playlist.test.ts'
 -------------------------------
 
  0 pass

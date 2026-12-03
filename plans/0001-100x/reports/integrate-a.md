@@ -48,7 +48,7 @@ test/model.test.ts:
 # Unhandled error between tests
 -------------------------------
 SyntaxError: Export named 'movedLineKeys' not found in module
-'/Users/afifsohaili/Projects/gitreview/.worktrees/integrate-a/src/review/model.ts'.
+'<repo>/.worktrees/integrate-a/src/review/model.ts'.
 -------------------------------
 
 test/submodule.test.ts:
@@ -60,8 +60,8 @@ test/submodule.test.ts:
 176 |   const noun = input.range.count === 1 ? "commit" : "commits"
                            ^
 TypeError: undefined is not an object (evaluating 'input.range.count')
-      at describeSubmodule (/Users/afifsohaili/Projects/gitreview/.worktrees/integrate-a/src/submodule.ts:176:22)
-      at <anonymous> (/Users/afifsohaili/Projects/gitreview/.worktrees/integrate-a/test/submodule.test.ts:264:18)
+      at describeSubmodule (<repo>/.worktrees/integrate-a/src/submodule.ts:176:22)
+      at <anonymous> (<repo>/.worktrees/integrate-a/test/submodule.test.ts:264:18)
 (fail) describeSubmodule > omits the count when no range was read [1.25ms]
 
 test/git.test.ts:
@@ -69,7 +69,7 @@ test/git.test.ts:
 # Unhandled error between tests
 -------------------------------
 SyntaxError: Export named 'composeNote' not found in module
-'/Users/afifsohaili/Projects/gitreview/.worktrees/integrate-a/src/git.ts'.
+'<repo>/.worktrees/integrate-a/src/git.ts'.
 -------------------------------
 
  23 pass

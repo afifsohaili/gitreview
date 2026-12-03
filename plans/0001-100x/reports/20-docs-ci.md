@@ -54,7 +54,7 @@ test/docs.test.ts:
 # Unhandled error between tests
 -------------------------------
 error: Cannot find module '../scripts/gen-keymap' from
-'/Users/afifsohaili/Projects/gitreview/.worktrees/w4-docs/test/docs.test.ts'
+'<repo>/.worktrees/w4-docs/test/docs.test.ts'
 -------------------------------
 
  0 pass

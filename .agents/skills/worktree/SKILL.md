@@ -11,7 +11,7 @@ never written by a subagent.
 ## Create
 
 ```sh
-cd /Users/afifsohaili/Projects/gitreview
+cd <repo>
 git worktree add .worktrees/<id> -b <wave>/<id>-<slug> main
 ln -s "$PWD/node_modules" ".worktrees/<id>/node_modules"
 ```

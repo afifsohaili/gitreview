@@ -49,7 +49,7 @@ const makeComment = (over: Partial<Comment> = {}): Comment => ({
 
 const makeState = (over: Partial<Persisted> = {}): Persisted => ({
   version: 2,
-  repo: "/Users/afifsohaili/Projects/gitreview",
+  repo: "/home/dev/repo",
   sessionId: "ses_1",
   sessionTitle: "state review",
   comments: [makeComment()],

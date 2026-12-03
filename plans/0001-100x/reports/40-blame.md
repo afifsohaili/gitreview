@@ -89,7 +89,7 @@ test/blame.test.ts:
 
 # Unhandled error between tests
 -------------------------------
-error: Cannot find module '../src/blame' from '/Users/afifsohaili/Projects/gitreview/.worktrees/w8-blame/test/blame.test.ts'
+error: Cannot find module '../src/blame' from '<repo>/.worktrees/w8-blame/test/blame.test.ts'
 -------------------------------
 
 

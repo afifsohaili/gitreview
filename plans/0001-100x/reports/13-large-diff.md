@@ -122,7 +122,7 @@ test/diff.test.ts:
 
 # Unhandled error between tests
 -------------------------------
-error: Cannot find module '../src/diff' from '/Users/afifsohaili/Projects/gitreview/.worktrees/w3-large/test/diff.test.ts'
+error: Cannot find module '../src/diff' from '<repo>/.worktrees/w3-large/test/diff.test.ts'
 -------------------------------
 
 

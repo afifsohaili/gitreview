@@ -92,7 +92,7 @@ New, `test/comments.test.ts`:
 ```
 test/selection.test.ts:
 error: Cannot find module '../src/review/selection' from
-'/Users/afifsohaili/Projects/gitreview/.worktrees/w3-selection/test/selection.test.ts'
+'<repo>/.worktrees/w3-selection/test/selection.test.ts'
 
  31 pass
  7 fail

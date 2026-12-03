@@ -40,7 +40,7 @@ test/whitespace.test.ts:
 # Unhandled error between tests
 -------------------------------
 SyntaxError: Export named 'lineWhitespaceText' not found in module
-'/Users/afifsohaili/Projects/gitreview/.worktrees/p-white/src/whitespace.ts'.
+'<repo>/.worktrees/p-white/src/whitespace.ts'.
 -------------------------------
 
 
