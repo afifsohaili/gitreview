@@ -105,25 +105,28 @@ async function spawnRunner(command: GlabRunCommand): Promise<GlabRunResult> {
   proc.stdin.end()
 
   const limit = timeoutMs()
-  let timedOut = false
-  const timer = setTimeout(() => {
-    timedOut = true
-    proc.kill("SIGKILL")
-    void proc.stdout.cancel().catch(() => undefined)
-    void proc.stderr.cancel().catch(() => undefined)
-  }, limit)
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<"timeout">((resolve) => {
+    timer = setTimeout(() => resolve("timeout"), limit)
+  })
+  const work = Promise.all([
+    new Response(proc.stdout).text().catch(() => ""),
+    new Response(proc.stderr).text().catch(() => ""),
+    proc.exited,
+  ]).then(([stdout, stderr, code]) => ({ stdout, stderr, code }))
 
   try {
-    const [stdout, stderr, code] = await Promise.all([
-      new Response(proc.stdout).text().catch(() => ""),
-      new Response(proc.stderr).text().catch(() => ""),
-      proc.exited,
-    ])
-    clearTimeout(timer)
-    if (timedOut) {
-      return { stdout, stderr: `timed out after ${limit} ms`, code: 124 }
+    const result = await Promise.race([work, timeout])
+    if (timer !== undefined) clearTimeout(timer)
+    if (result === "timeout") {
+      // A timeout must not depend on the child cooperating: a shell that
+      // forked a grandchild can keep the pipes open long after the parent.
+      proc.kill("SIGKILL")
+      void proc.stdout.cancel().catch(() => undefined)
+      void proc.stderr.cancel().catch(() => undefined)
+      return { stdout: "", stderr: `timed out after ${limit} ms`, code: 124 }
     }
-    return { stdout, stderr, code }
+    return result
   } catch {
     clearTimeout(timer)
     return missingResult(command.file)
