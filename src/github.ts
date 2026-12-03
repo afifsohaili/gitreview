@@ -97,13 +97,18 @@ async function spawnRunner(command: GhRunCommand): Promise<GhRunResult> {
   let timedOut = false
   const timer = setTimeout(() => {
     timedOut = true
-    proc.kill()
+    // SIGKILL the child, then release its pipes. A shell that forked `sleep`
+    // can keep stdout open after the parent dies; without cancel the read
+    // waits for the grandchild, so a 50 ms timeout takes the full sleep.
+    proc.kill("SIGKILL")
+    void proc.stdout.cancel().catch(() => undefined)
+    void proc.stderr.cancel().catch(() => undefined)
   }, limit)
 
   try {
     const [stdout, stderr, code] = await Promise.all([
-      new Response(proc.stdout).text(),
-      new Response(proc.stderr).text(),
+      new Response(proc.stdout).text().catch(() => ""),
+      new Response(proc.stderr).text().catch(() => ""),
       proc.exited,
     ])
     clearTimeout(timer)

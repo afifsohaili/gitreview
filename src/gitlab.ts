@@ -108,13 +108,15 @@ async function spawnRunner(command: GlabRunCommand): Promise<GlabRunResult> {
   let timedOut = false
   const timer = setTimeout(() => {
     timedOut = true
-    proc.kill()
+    proc.kill("SIGKILL")
+    void proc.stdout.cancel().catch(() => undefined)
+    void proc.stderr.cancel().catch(() => undefined)
   }, limit)
 
   try {
     const [stdout, stderr, code] = await Promise.all([
-      new Response(proc.stdout).text(),
-      new Response(proc.stderr).text(),
+      new Response(proc.stdout).text().catch(() => ""),
+      new Response(proc.stderr).text().catch(() => ""),
       proc.exited,
     ])
     clearTimeout(timer)
