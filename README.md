@@ -25,6 +25,12 @@ writes state outside the repository, and never stages, commits or pushes.
  target Diff review tool · 24 files · 1/62 · 1 queued · 0 detached · 0 sent   budget 312 LOC · 12m04s · 1550 LOC/h
 ```
 
+![gitreview reviewing a branch diff](docs/screenshots/review.png)
+
+*Reviewing `HEAD~10` in a terminal: the changed-path tree, risk and metadata in
+the file header, folded unchanged runs, and the review budget plus playlist
+progress in the footer.*
+
 ## Install
 
 Bun 1.3 or newer (CI pins 1.3.14), `git`, and — for sending — a running
