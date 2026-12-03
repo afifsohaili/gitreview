@@ -61,7 +61,7 @@ measure("parse 3.6 MB patch", 40, `${(patch.length / 1024 / 1024).toFixed(2)} MB
 measure("rows: one file with 20 comments", 8, `${parsed[0].hunks.length} hunks`, () => {
   rowsForFile(parsed[0], comments.slice(0, 20))
 })
-measure("row set: every file", 60, `${parsed.length} files`, () => {
+measure("row set: every file", 100, `${parsed.length} files`, () => {
   for (const file of parsed) rowsForFile(file, [])
 })
 

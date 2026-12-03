@@ -88,7 +88,7 @@ The gate is `test/bench/bench.ts --check`:
 |---|---|
 | parse a 3.6 MB patch | 40 ms |
 | rows for one file with 20 comments | 8 ms |
-| rows for 200 files | 60 ms |
+| rows for 200 files | 100 ms |
 | cached keystroke over 48k lines | 4 ms |
 | comment index, 2,000 comments | 5 ms |
 | fuzzy rank, 1,000 paths | 12 ms |

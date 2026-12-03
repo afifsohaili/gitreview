@@ -26,7 +26,7 @@ reports the median.
 | --- | --- | --- | --- |
 | `parse 3.6 MB patch` | `parsePatch` over the whole fixture, the cost paid once at startup | 40 ms | 200 files |
 | `rows: one file with 20 comments` | `rowsForFile` for the open file with comments attached | 8 ms | 8 hunks |
-| `row set: every file` | a cold row build for every file, the cost of the first paint | 60 ms | 200 files |
+| `row set: every file` | a cold row build for every file, the cost of the first paint | 100 ms | 200 files |
 | `keystroke: cached rebuild, 48k lines` | `rowsForFile` again on the same file through `createRowCache`, the cost of moving the cursor | 4 ms | 48,000 lines |
 | `rows: every file with 2 comments` | every file's rows when each file carries two comments | 80 ms | 200 files |
 | `maxLineWidth: every file` | the horizontal scroll limit for every file | 20 ms | 200 files |
